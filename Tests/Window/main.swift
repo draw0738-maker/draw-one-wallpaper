@@ -1,0 +1,354 @@
+import AVFoundation
+import AppKit
+import SQLite3
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+func require(_ b: Bool, _ s: String) {
+  if !b {
+    note("FAIL " + s)
+    exit(1)
+  }
+}
+var db: OpaquePointer?
+require(sqlite3_open(":memory:", &db) == SQLITE_OK, "layout database")
+let fixtureDB = db!
+func sql(_ text: String) {
+  require(sqlite3_exec(fixtureDB, text, nil, nil, nil) == SQLITE_OK, "fixture")
+}
+sql("CREATE TABLE settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key)) WITHOUT ROWID")
+sql(
+  #"INSERT INTO settings VALUES ('electron-owner-atoms:signed-out','desktop-last-route-v1','{"route":"/local/fixture"}')"#
+)
+sql(
+  #"INSERT INTO settings VALUES ('atom','thread-tab-routes-v1:fixture','{"routes":[{"kind":"browser","tabId":"w"},{"kind":"workspace-new-tab","tabId":"s"},{"kind":"review","tabId":"r"},{"kind":"text-file-editor","tabId":"f"},{"kind":"workspace-file","tabId":"d"},{"kind":"artifact","tabId":"a"},{"kind":"subagents","tabId":"c"}],"topology":{"right":{"open":true,"activeTabId":"w"}}}')"#
+)
+for _ in 0..<20 {
+  for (tab, want) in [
+    ("w", Pane.webpage), ("s", Pane.start), ("r", Pane.reading), ("f", Pane.reading),
+    ("d", Pane.reading), ("a", Pane.reading), ("c", Pane.standard),
+  ] {
+    sql(
+      "UPDATE settings SET value=json_set(value,'$.topology.right.activeTabId','\(tab)') WHERE scope='atom'"
+    )
+    require(PaneReader.read(fixtureDB) == want, "tab classification")
+  }
+}
+sql(
+  "UPDATE settings SET value=json_set(value,'$.topology.right.open',0,'$.topology.right.activeTabId','w') WHERE scope='atom'"
+)
+require(PaneReader.read(fixtureDB) == Pane.standard, "closed browser")
+sqlite3_close(fixtureDB)
+note("PASS 140 web/start/reading/standard changes and closed browser")
+let tracker = Tracker()
+let screens = [
+  CGRect(x: 0, y: 0, width: 2560, height: 1440), CGRect(x: -1920, y: 0, width: 1920, height: 1080),
+  CGRect(x: 1440, y: 0, width: 1440, height: 900),
+]
+for s in screens {
+  for size in [
+    CGSize(width: 1436, height: 987), CGSize(width: 1239, height: 839),
+    CGSize(width: 2306, height: 1320), CGSize(width: 701, height: 610),
+  ] {
+    let w = CGRect(
+      x: s.midX - size.width / 2, y: s.midY - size.height / 2, width: size.width,
+      height: size.height)
+    let crop = artBox(w.size)
+    require(
+      crop.maxX == w.width && crop.minX + crop.width * 0.954 > 0
+        && crop.minY + crop.height * 0.54 < w.height, "eye crop")
+  }
+}
+note("PASS 3 displays x 4 shapes, right aligned art")
+let art = Wallpaper()
+art.panel.alphaValue = 0.01
+let small = CGRect(x: 150, y: 110, width: 1239, height: 839)
+func row(_ owner: Int, _ index: Int, _ r: CGRect) -> [String: Any] {
+  [
+    kCGWindowOwnerPID as String: owner, kCGWindowNumber as String: index,
+    kCGWindowLayer as String: 0, kCGWindowBounds as String: r.dictionaryRepresentation,
+  ]
+}
+let main = row(300, 21, small)
+let blocker = row(401, 22, small)
+let wall = row(301, 24, small)
+let popup = row(300, 23, CGRect(x: 150, y: 100, width: 201, height: 151))
+for k in 0..<20 {
+  let p = pid_t(300 + k)
+  require(tracker.begin(p, themed: k % 2 == 0) && !tracker.begin(p, themed: false), "once")
+  tracker.end(p)
+  let t = Target(
+    number: 21,
+    rect: CGRect(x: small.minX, y: 1440 - small.maxY, width: small.width, height: small.height))
+  require(Target.seated(24, t, [blocker, wall, main], height: 1440), "correct z order")
+  require(
+    !Target.seated(24, t, [wall, blocker, main], height: 1440), "must not cover unrelated app")
+  require(!Target.seated(24, t, [main, wall], height: 1440), "behind target")
+  require(!Target.seated(24, t, [wall], height: 1440), "missing target")
+  require(Target.front(300, [blocker, main], height: 1440) == nil, "obscured")
+  require(Target.front(300, [popup, main], height: 1440) == nil, "popup")
+  require(Target.front(300, [], height: 1440) == nil, "space")
+  require(Target.front(300, [main], height: 1440)?.number == 21, "visible")
+}
+note("PASS 20 cycles covering small dialog, occlusion, space, activation, once")
+let pid = getpid()
+let win = NSWindow(contentRect: small, styleMask: [.borderless], backing: .buffered, defer: false)
+win.isReleasedWhenClosed = false
+win.hasShadow = false
+win.ignoresMouseEvents = true
+win.backgroundColor = .clear
+win.isOpaque = false
+win.alphaValue = 0.12
+win.animationBehavior = .none
+win.orderBack(nil)
+let id = win.windowNumber
+var cases = ["fixedDay", "fixedNight", "Day", "Night", "skip", "hidden", "bad"]
+func runCase() {
+  if cases.isEmpty {
+    win.orderOut(nil)
+    note("PASS native suite")
+    exit(0)
+  }
+  let topic = cases.removeFirst()
+  let fixed = topic.hasPrefix("fixed")
+  let requestedRect = topic == "fixedNight" ? CGRect(x: 48, y: 87, width: 1099, height: 812) : small
+  var visibleSamples = 0
+  var focus = true
+  var saw = false
+  var moved = false
+  var handedOff = false
+  var changedInFade = false
+  let name = topic == "bad" ? "absent" : topic.hasSuffix("Night") ? "Night" : "Day"
+  let begin = uptimeNow()
+  win.setFrame(requestedRect, display: true)
+  CATransaction.flush()
+  app.updateWindows()
+  let startRect = win.frame  // macOS can constrain the origin to the available screen
+  require(startRect.size == requestedRect.size, "test window size")
+  tracker.intro = Intro(
+    pid: pid, name: name, focused: { focus },
+    target: { n in
+      let target = Target.visible(pid, n ?? id)
+      if let w = target, uptimeNow() - begin > 1.0 {
+        require(w.rect.equalTo(win.frame), "settled geometry conversion")
+      }
+      return target
+    },
+    finish: { reason, moves in
+      let expected =
+        topic == "bad" ? "media-error" : topic == "skip" || topic == "hidden" ? topic : "complete"
+      require(reason == expected, topic + " exit " + reason)
+      if fixed {
+        require(
+          saw && handedOff && art.visible && moves == 0 && visibleSamples > 80
+            && uptimeNow() - begin >= 11.45, "fixed window duration")
+        require(art.panel.frame == startRect && !tracker.intro!.panel.isVisible, "fixed handoff")
+        note(
+          "PASS fixed bounds " + name + " " + String(Int(startRect.width)) + "x"
+            + String(Int(startRect.height)) + " samples=" + String(visibleSamples) + " changes=0")
+        art.hide()
+        tracker.intro = nil
+        DispatchQueue.main.async { runCase() }
+        return
+      }
+      if expected == "complete" {
+        require(
+          saw && moved && handedOff && art.visible && moves >= 1 && uptimeNow() - begin >= 11.45,
+          "follow and duration")
+      }
+      require(tracker.intro!.panel.isVisible == false, "panel released")
+      if expected == "complete" || expected == "skip" {
+        let target = Target(number: id, rect: win.frame)
+        art.show(target, name)
+        require(
+          art.visible && art.panel.frame == win.frame && art.panel.ignoresMouseEvents
+            && !art.panel.canBecomeKey && art.art.contents != nil,
+          "paper visible, aligned, click-through")
+        if expected == "complete" {
+          require(
+            art.panel.level.rawValue == win.level.rawValue + 1
+              && tracker.intro!.panel.level.rawValue > art.panel.level.rawValue, "window levels")
+
+          require(changedInFade && win.frame == art.panel.frame, "handoff after second resize")
+          note("PASS fade resize " + name)
+          let firstID = art.panel.windowNumber
+          for i in 0..<50 {
+            win.orderFrontRegardless()
+            let f = win.frame.offsetBy(dx: CGFloat(i % 2), dy: 0)
+            art.show(Target(number: id, rect: f), name)
+            require(
+              art.visible && art.panel.windowNumber == firstID && art.panel.isVisible
+                && art.panel.frame == f, "panel reuse")
+            CATransaction.flush()
+            app.updateWindows()
+            let rows =
+              CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+              ?? []
+            let ids = rows.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue }
+            require(
+              (ids.firstIndex(of: firstID) ?? Int.max) < (ids.firstIndex(of: id) ?? -1),
+              "front stacking")
+          }
+          let hides = art.hideCount
+          let screenHeight = CGDisplayBounds(CGMainDisplayID()).height
+          let other = NSWindow(
+            contentRect: CGRect(x: 225, y: 175, width: 520, height: 360), styleMask: [.borderless],
+            backing: .buffered, defer: false)
+          other.backgroundColor = .clear
+          other.isOpaque = false
+          other.alphaValue = 0.12
+          other.hasShadow = false
+          other.ignoresMouseEvents = true
+          other.animationBehavior = .none
+          other.isReleasedWhenClosed = false
+          win.setFrame(target.rect, display: true)
+          for iteration in 0..<30 {
+            other.orderFrontRegardless()
+            CATransaction.flush()
+            app.updateWindows()
+            art.park(target)
+            let rows = Target.onScreen()
+            let ids = rows.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue }
+            require(art.parked && art.visible && art.panel.level == .normal, "normal park")
+            require(
+              Target.seated(firstID, target, rows, height: screenHeight),
+              "target below parked paper")
+            require(
+              (ids.firstIndex(of: other.windowNumber) ?? Int.max)
+                < (ids.firstIndex(of: firstID) ?? -1), "other window above paper")
+            if iteration == 0 {
+              art.panel.order(.above, relativeTo: other.windowNumber)
+              CATransaction.flush()
+              app.updateWindows()
+              let drifted = Target.onScreen()
+              require(
+                !Target.seated(firstID, target, drifted, height: screenHeight), "inject drift")
+              require(
+                art.parkChecked(target, rows: drifted, height: screenHeight),
+                "restore correct order")
+              require(art.hideCount == hides, "reanchor hide")
+              note("PASS reanchor without hiding " + name)
+            }
+            win.orderFrontRegardless()
+            art.show(target, name)
+            CATransaction.flush()
+            app.updateWindows()
+            require(
+              art.visible && !art.parked && art.panel.level.rawValue == 1
+                && art.panel.windowNumber == firstID, "re-activate")
+            require(art.hideCount == hides, "flash on cycle " + String(iteration))
+          }
+          other.orderOut(nil)
+          other.close()
+          note("PASS 30 switch cycles, parked below overlapping window, zero hides " + name)
+          let prior = art.art.contents as AnyObject
+          for i in 0..<120 {
+            let j = i < 60 ? i : 119 - i
+            let box = CGRect(
+              x: 126 + j * 3, y: 67 + j * 2, width: 1348 - j * 11, height: 923 - j * 7)
+            win.setFrame(box, display: false)
+            let next = Target(number: id, rect: win.frame)
+            art.show(next, name, i % 2 == 0 ? .reading : .standard)
+            CATransaction.flush()
+            app.updateWindows()
+            require(
+              art.panel.frame == win.frame && art.panel.isVisible && art.visible
+                && art.panel.windowNumber == firstID, "resize geometry")
+            require(
+              art.hideCount == hides && prior === art.art.contents as AnyObject, "resize reuse")
+            require(
+              art.art.frame.maxX == win.frame.width && art.wash.frame.size == win.frame.size,
+              "resize bounds")
+          }
+          note(
+            "PASS 120 resizes 1348x923 to 699x510 and back, same panel and image, zero hides "
+              + name)
+          art.show(target, name, .reading)
+          let peak = (art.density.colors as! [CGColor]).map { $0.alpha }.max()!
+          require(peak <= (name == "Day" ? 0.0551 : 0.0801), "text density")
+          note("PASS reading peak " + String(Double(peak)))
+          art.show(target, name, .webpage)
+          require(!art.panel.isVisible && !art.visible, "no overlay on website")
+          art.show(target, name, .start)
+          require(
+            art.visible && art.panel.isVisible && art.density.locations?[3].doubleValue == 0.57,
+            "new tab wallpaper")
+          art.show(target, name, .standard)
+          require(art.visible && art.density.locations?[3].doubleValue == 0.615, "normal returns")
+          let decodes = art.decodes
+          for _ in 0..<20 {
+            art.show(target, name, .start)
+            art.show(target, name, .standard)
+            require(prior === art.art.contents as AnyObject, "restored original plate")
+          }
+          require(art.decodes == decodes, "decoded warmed image")
+          note("PASS warm cache 40 switches, no extra decodes " + name)
+          note("PASS website clear, start soft, chat standard " + name)
+          note("PASS 50 window raises and 1pt position changes " + name)
+        }
+        art.hide()
+        require(!art.visible && !art.panel.isVisible, "dismiss")
+      }
+      note("PASS " + topic)
+      tracker.intro = nil
+      DispatchQueue.main.async { runCase() }
+    })
+  let run = tracker.intro!
+  run.sample = { host, overlay in
+    require(overlay == host.rect, "overlay must match host on every tick")
+    if fixed {
+      require(
+        overlay == startRect,
+        "fixed clip position and size expected=\(startRect) actual=\(overlay) win=\(win.frame)")
+    }
+    visibleSamples += 1
+  }
+  run.onFadeLayout = { [weak run] w in
+    guard let run = run else {
+      require(false, "missing intro")
+      return
+    }
+    require(
+      run.panel.isVisible && run.panel.frame == w.rect && win.frame == w.rect, "aligned before fade"
+    )
+    art.show(w, name)
+    if handedOff {
+      changedInFade = true
+    } else if !fixed {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.19) {
+        win.setFrame(NSRect(x: 126, y: 67, width: 1348, height: 923), display: true)
+      }
+    }
+    require(
+      art.visible && art.panel.frame == w.rect && art.panel.isVisible, "wallpaper before fade")
+    handedOff = true
+    note("PASS handoff before fade " + name)
+  }
+  Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { t in
+    if run.done {
+      t.invalidate()
+      return
+    }
+    guard run.first != nil else { return }
+    let p = run.panel
+    if !saw {
+      require(p.isVisible && p.frame == startRect && run.layer.isReadyForDisplay, "first frame")
+      saw = true
+      if fixed { return }
+      if topic == "skip" {
+        p.cancelOperation(nil)
+        return
+      }
+      if topic == "hidden" {
+        focus = false
+        return
+      }
+      win.setFrame(NSRect(x: 110, y: 67, width: 1436, height: 987), display: true)
+    } else if p.frame.equalTo(win.frame) && run.layer.frame.maxX == p.contentView!.bounds.width {
+      moved = true
+    }
+  }
+}
+DispatchQueue.main.async { runCase() }
+app.run()

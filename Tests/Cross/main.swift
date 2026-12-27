@@ -1,0 +1,123 @@
+import AppKit
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+func syncWindows() {
+  CATransaction.flush()
+  app.updateWindows()
+}
+func check(_ result: Bool, _ msg: String) {
+  if !result {
+    note("FAIL " + msg)
+    exit(1)
+  }
+}
+func transparentWindow() {
+  let w = NSWindow(
+    contentRect: CGRect(x: 150, y: 130, width: 645, height: 390), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  w.animationBehavior = .none
+  w.isOpaque = false
+  w.backgroundColor = .clear
+  w.alphaValue = 0.12
+  w.hasShadow = false
+  w.ignoresMouseEvents = true
+  while let op = readLine() {
+    if op == "exit" { break }
+    if let n = Int(op) {
+      w.setFrame(CGRect(x: 150 + n, y: 130, width: 645 + n * 9, height: 390 + n * 5), display: true)
+    } else {
+      w.orderFrontRegardless()
+    }
+    syncWindows()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.017))
+    print(w.windowNumber)
+    fflush(stdout)
+  }
+  w.orderOut(nil)
+}
+final class Child {
+  let p = Process(), pin = Pipe(), pout = Pipe()
+  init() {
+    p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    p.arguments = ["test"]
+    p.standardInput = pin
+    p.standardOutput = pout
+    try! p.run()
+  }
+  func ask(_ op: String) -> Int {
+    pin.fileHandleForWriting.write(Data((op + "\n").utf8))
+    let answer = String(decoding: pout.fileHandleForReading.availableData, as: UTF8.self)
+    return Int(answer.trimmingCharacters(in: .whitespacesAndNewlines)) ?? -1
+  }
+  func stop() {
+    pin.fileHandleForWriting.closeFile()
+    p.waitUntilExit()
+  }
+}
+DispatchQueue.main.async {
+  if CommandLine.arguments.count > 1 {
+    transparentWindow()
+    exit(0)
+  }
+  let host = Child()
+  let other = Child()
+  let art = Wallpaper()
+  art.panel.alphaValue = 0.01
+  let pid = host.p.processIdentifier
+  let h = CGDisplayBounds(CGMainDisplayID()).height
+  var covered = 0
+  for i in 0..<20 {
+    let id = host.ask("front")
+    guard let t = Target.foreground(pid), t.number == id else {
+      note(
+        "FAIL foreground iteration=\(i) id=\(id) match=\(String(describing:Target.visible(pid,id))) ownIDs=\(Target.onScreen().filter{($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value==pid}.map{($0[kCGWindowNumber as String] as? NSNumber)?.intValue ?? -1})"
+      )
+      exit(1)
+    }
+    art.show(t, "Day", .reading)
+    syncWindows()
+    let cover = other.ask("front")
+    check(Target.foreground(pid) == nil, "occlusion by other app")
+    check(art.parkChecked(t, rows: Target.onScreen(), height: h), "parking host")
+    let rows = Target.onScreen()
+    let ids = rows.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue }
+    check(
+      Target.seated(art.panel.windowNumber, t, rows, height: h), "ordering by foreign window number"
+    )
+    check(
+      (ids.firstIndex(of: cover) ?? Int.max) < (ids.firstIndex(of: art.panel.windowNumber) ?? -1),
+      "cover above layer")
+    check(host.ask("front") == id, "new window")
+    for n in 0..<6 {
+      check(host.ask(String((n + i) % 14)) == id, "resize request")
+      // Resize the window behind another app as well as in front.
+      if n == 3 { check(other.ask("front") == cover, "cover resize") }
+      if n == 4 { check(host.ask("front") == id, "host resize") }
+      let order = Target.onScreen()
+      guard let r = Target.find(pid, id, order, height: h) else {
+        note("FAIL host lost")
+        exit(1)
+      }
+      if let top = Target.front(pid, order, height: h) {
+        check(n != 3 && top.number == id, "unexpected foreground")
+        art.show(top, "Day", .reading)
+        syncWindows()
+        check(!art.parked, "failed to resume")
+      } else {
+        covered += 1
+        check(art.parkChecked(r, rows: order, height: h) && art.parked, "stack during resize")
+      }
+      check(
+        art.visible && art.panel.frame == r.rect && art.hideCount == 0, "resize or switch flash")
+    }
+  }
+  check(covered >= 20 && covered < 120, "exercise both states")
+  note("Resizes obscured: \(covered), foreground: \(120-covered)")
+  art.hide()
+  host.stop()
+  other.stop()
+  note("PASS 3 processes, 40 cover/return cycles, 120 frame changes, no hides")
+  exit(0)
+}
+app.run()

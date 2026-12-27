@@ -1,0 +1,7 @@
+.DS_Store
+.build/
+rendered/
+*.log
+__pycache__/
+.venv/
+.env*

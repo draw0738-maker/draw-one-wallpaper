@@ -1,0 +1,500 @@
+import AVFoundation
+import AppKit
+import QuartzCore
+
+let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+  "Library/Application Support/CodexWhaleInk")
+func note(_ s: String) {
+  FileHandle.standardOutput.write(
+    Data((ISO8601DateFormatter().string(from: Date()) + " " + s + "\n").utf8))
+}
+func uptimeNow() -> Double { ProcessInfo.processInfo.systemUptime }
+struct Target {
+  let number: Int
+  let rect: CGRect
+  static func find(_ pid: pid_t, _ number: Int?, _ rows: [[String: Any]], height: CGFloat)
+    -> Target?
+  {
+    var candidates = [Target]()
+    for row in rows {
+      guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+        (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+        ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.1,
+        let id = (row[kCGWindowNumber as String] as? NSNumber)?.intValue,
+        number == nil || number == id,
+        let b = row[kCGWindowBounds as String] as? NSDictionary,
+        let f = CGRect(dictionaryRepresentation: b), f.width >= 500, f.height >= 340
+      else { continue }
+      candidates.append(
+        Target(
+          number: id, rect: CGRect(x: f.minX, y: height - f.maxY, width: f.width, height: f.height))
+      )
+    }
+    return candidates.max { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
+  }
+  static func onScreen() -> [[String: Any]] {
+    CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] ?? []
+  }
+  // Require the panel to be immediately over the original window for
+  // the overlapping part of the screen, never over another normal window.
+  static func seated(_ panel: Int, _ target: Target, _ rows: [[String: Any]], height: CGFloat)
+    -> Bool
+  {
+    var found = false
+    let area = CGRect(
+      x: target.rect.minX, y: height - target.rect.maxY, width: target.rect.width,
+      height: target.rect.height)
+    for row in rows {
+      guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.intValue else { continue }
+      if id == target.number { return found }
+      if id == panel {
+        found = true
+        continue
+      }
+      if found, (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+        let b = row[kCGWindowBounds as String] as? NSDictionary,
+        let f = CGRect(dictionaryRepresentation: b),
+        f.intersects(area)
+      {
+        return false
+      }
+    }
+    return false
+  }
+  // Only the frontmost matching normal window. Do not paint another app or a small dialog.
+  static func foreground(_ pid: pid_t) -> Target? {
+    let rows =
+      CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] ?? []
+    return front(pid, rows, height: CGDisplayBounds(CGMainDisplayID()).height)
+  }
+  static func front(_ pid: pid_t, _ rows: [[String: Any]], height: CGFloat) -> Target? {
+    var above = [CGRect]()
+    for row in rows {
+      guard let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+        owner != getpid(),
+        (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+        ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.05,
+        let b = row[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: b), rect.width > 2, rect.height > 2
+      else { continue }
+      if owner == pid {
+        guard let w = find(pid, nil, [row], height: height),
+          !above.contains(where: { $0.intersects(rect) })
+        else { return nil }
+        return w
+      }
+      above.append(rect)
+    }
+    return nil
+  }
+  static func visible(_ pid: pid_t, _ number: Int?) -> Target? {
+    let rows =
+      CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] ?? []
+    return find(pid, number, rows, height: CGDisplayBounds(CGMainDisplayID()).height)
+  }
+}
+final class Curtain: NSPanel {
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+  var skip: (() -> Void)?
+  override func keyDown(with e: NSEvent) { skip?() }
+  override func cancelOperation(_ sender: Any?) { skip?() }
+  override func mouseDown(with event: NSEvent) { skip?() }
+}
+final class Intro: NSObject {
+  let pid: pid_t
+  let start = uptimeNow()
+  let panel = Curtain(
+    contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+    styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+  let layer = AVPlayerLayer()
+  let player: AVPlayer
+  let label = NSTextField(labelWithString: "   点击跳过   ")
+  var timer: Timer?
+  var first: Double?
+  var fade: Double?
+  var number: Int?
+  var moves = 0
+  // Let macOS finish restoring the main window while the player decodes.
+  var candidate: Target?
+  var stableSince: Double = 0
+  #if FIXTURE
+    var sample: ((Target, CGRect) -> Void)?
+  #endif
+  var lastWindow: CGRect?
+  var onFadeLayout: ((Target) -> Void)?
+  var done = false
+  var focused: () -> Bool
+  var target: (Int?) -> Target?
+  var finish: (String, Int) -> Void
+  init(
+    pid: pid_t, name: String, focused: @escaping () -> Bool, target: @escaping (Int?) -> Target?,
+    finish: @escaping (String, Int) -> Void
+  ) {
+    self.pid = pid
+    self.focused = focused
+    self.target = target
+    self.finish = finish
+    player = AVPlayer(url: media.appendingPathComponent(name + ".mp4"))
+    super.init()
+    note("prepare pid=\(pid) clip=\(name)")
+    player.isMuted = true
+    player.actionAtItemEnd = .pause
+    player.automaticallyWaitsToMinimizeStalling = false
+    panel.isReleasedWhenClosed = false
+    panel.isFloatingPanel = false
+    panel.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 2)
+    panel.animationBehavior = .none
+    panel.isOpaque = false
+    panel.hasShadow = false
+    panel.backgroundColor = .clear
+    panel.isMovable = false
+    panel.hidesOnDeactivate = false
+    panel.isExcludedFromWindowsMenu = true
+    panel.collectionBehavior = [
+      .transient, .ignoresCycle, .fullScreenAuxiliary, .moveToActiveSpace,
+    ]
+    panel.skip = { [weak self] in self?.close("skip") }
+    let view = panel.contentView!
+    view.wantsLayer = true
+    let container = view.layer!
+    container.cornerCurve = .continuous
+    container.cornerRadius = 16
+    container.masksToBounds = true
+    layer.videoGravity = .resize
+    layer.frame = artBox(view.bounds.size)
+    layer.player = player
+    layer.autoresizingMask = []
+    container.addSublayer(layer)
+    label.textColor = .white
+    label.alignment = .center
+    label.font = .systemFont(ofSize: 12, weight: .medium)
+    label.wantsLayer = true
+    label.layer?.backgroundColor = NSColor(calibratedWhite: 0.09, alpha: 0.73).cgColor
+    label.layer?.cornerRadius = 10
+    label.layer?.masksToBounds = true
+    label.frame = NSRect(x: view.bounds.width - 109, y: 20, width: 88, height: 19)
+    label.autoresizingMask = [.minXMargin, .maxYMargin]
+    view.addSubview(label)
+    let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
+    timer = t
+    RunLoop.main.add(t, forMode: .common)
+  }
+  func tick() {
+    let now = uptimeNow()
+    if player.status == .failed || player.currentItem?.status == .failed {
+      return close("media-error")
+    }
+    guard now - start < 30, now - (first ?? now) < 14 else { return close("timeout") }
+    guard focused(), let w = target(number) else {
+      if first != nil { return close("hidden") }
+      candidate = nil
+      if now - start > 15 { close("no-visible-main") }
+      return
+    }
+    if first == nil {
+      if candidate?.number != w.number || candidate?.rect != w.rect {
+        candidate = w
+        stableSince = now
+      }
+      guard now - stableSince >= 0.16 else { return }
+    }
+    let moved = lastWindow != w.rect
+    if lastWindow != nil && moved { moves += 1 }
+    lastWindow = w.rect
+    let time = player.currentTime().seconds
+    // Geometry comes exclusively from the host, never the playback clock.
+    let frame = w.rect
+    if moved || panel.frame != frame || layer.frame != artBox(frame.size) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      panel.setFrame(frame, display: false)
+      layer.frame = artBox(panel.contentView!.bounds.size)
+      panel.contentView?.layer?.cornerRadius =
+        NSScreen.screens.contains(where: { $0.frame.equalTo(w.rect) }) ? 0 : 16
+      CATransaction.commit()
+
+    }
+    if first == nil {
+      guard layer.isReadyForDisplay else { return }
+      number = w.number
+      first = now
+      #if FIXTURE
+        panel.ignoresMouseEvents = true
+        panel.alphaValue = 0.01
+      #endif
+      panel.orderFrontRegardless()
+      #if !FIXTURE
+        panel.makeKey()
+      #endif
+      player.playImmediately(atRate: 1)
+      note(
+        "playing pid=\(pid) size=\(Int(frame.width))x\(Int(frame.height)) wait=\(String(format:"%.2f",now-start))"
+      )
+    }
+    #if FIXTURE
+      sample?(w, panel.frame)
+    #endif
+    if fade == nil && time >= 10.8 {
+      fade = now
+      onFadeLayout?(w)
+      note("fade pid=\(pid) aligned=\(panel.frame==w.rect)")
+    } else if fade != nil && moved {
+      onFadeLayout?(w)
+    }
+    if let f = fade {
+      let t = min(1, (now - f) / 0.82)
+      #if FIXTURE
+        panel.alphaValue = 0.01 * (1 - t * t * (3 - 2 * t))
+      #else
+        panel.alphaValue = 1 - t * t * (3 - 2 * t)
+      #endif
+      if t >= 1 { close("complete") }
+    }
+  }
+  func close(_ why: String) {
+    if done { return }
+    done = true
+    timer?.invalidate()
+    timer = nil
+    panel.orderOut(nil)
+    panel.close()
+    player.pause()
+    layer.player = nil
+    note("end pid=\(pid) reason=\(why) follow=\(moves)")
+    finish(why, moves)
+  }
+}
+
+final class Tracker {
+  var seen = Set<pid_t>()
+  var intro: Intro?
+  func begin(_ pid: pid_t, themed: Bool) -> Bool {
+    guard pid > 0, seen.insert(pid).inserted else { return false }
+    if themed { note("renderer wallpaper pid=\(pid)") }
+    return true
+  }
+  func end(_ pid: pid_t) {
+    seen.remove(pid)
+    if intro?.pid == pid { intro?.close("exit") }
+  }
+}
+#if !FIXTURE
+  let host = "com.openai.codex"
+  func match(_ a: NSRunningApplication) -> Bool {
+    guard !a.isTerminated, a.bundleIdentifier == host, let url = a.bundleURL else { return false }
+    let app = url.standardizedFileURL
+    let folder = app.deletingLastPathComponent().path
+    let userApplications = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+      "Applications"
+    ).path
+    return (folder == "/Applications" || folder == userApplications)
+      && ["ChatGPT.app", "Codex.app"].contains(app.lastPathComponent)
+  }
+  func themed(_ pid: pid_t) -> Bool {
+    // Leave wallpaper to Dream Skin on its launch path. No connection to the client.
+    let p = Process()
+    let pipe = Pipe()
+    p.executableURL = URL(fileURLWithPath: "/bin/ps")
+    p.arguments = ["-p", String(pid), "-o", "command="]
+    p.standardOutput = pipe
+    p.standardError = FileHandle.nullDevice
+    do { try p.run() } catch { return false }
+    let s = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    p.waitUntilExit()
+    return s.contains(" --remote-debugging-port=")
+      && s.contains(" --remote-debugging-address=127.0.0.1")
+  }
+  final class Service: NSObject, NSApplicationDelegate {
+    let tracker = Tracker()
+    let ws = NSWorkspace.shared
+    let wallpaper = Wallpaper()
+    let pane = PaneReader()
+    var timer: Timer?
+    var current: NSRunningApplication?
+    var skin = false
+    var lastPalette: Double = 0
+    var palette = "Day"
+    var lastFrame: CGRect?
+    var quickUntil: Double = 0
+    var background = false
+    var webActive = false
+    func stopPaper() {
+      wallpaper.hide()
+      timer?.invalidate()
+      timer = nil
+      lastFrame = nil
+      quickUntil = 0
+      background = false
+      webActive = false
+    }
+    func schedule() {
+      timer?.invalidate()
+      guard let a = current, !a.isTerminated, !a.isHidden, !skin, tracker.intro == nil,
+        a.isActive || wallpaper.visible
+      else {
+        timer = nil
+        return
+      }
+      let quick = uptimeNow() < quickUntil
+      let interval: TimeInterval =
+        background ? 0.22 : (webActive ? 0.10 : (quick ? 1.0 / 60 : 0.07))
+      let t = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.refresh() }
+      timer = t
+      t.tolerance = interval * 0.08
+      RunLoop.main.add(t, forMode: .common)
+    }
+    func track(_ a: NSRunningApplication) {
+      guard !a.isTerminated && !skin && tracker.intro == nil && a.isActive && !a.isHidden else {
+        return
+      }
+      refresh()
+    }
+    func park(_ a: NSRunningApplication) {
+      guard wallpaper.visible, let id = wallpaper.last else { return stopPaper() }
+      let h = CGDisplayBounds(CGMainDisplayID()).height
+      let rows = Target.onScreen()
+      guard let w = Target.find(a.processIdentifier, id, rows, height: h) else {
+        return stopPaper()
+      }
+      guard wallpaper.parkChecked(w, rows: rows, height: h) else { return stopPaper() }
+      background = true
+    }
+    func refresh() {
+      guard let a = current, !a.isTerminated, !a.isHidden, !skin, tracker.intro == nil else {
+        return stopPaper()
+      }
+      defer { schedule() }
+      guard a.isActive else { return park(a) }
+      // Skip window enumeration and palette I/O as long as a website owns
+      // the right pane. Remove the paper before checking for occlusion.
+      let mode = pane.current()
+      webActive = mode == .webpage
+      if webActive {
+        wallpaper.hide()
+        background = false
+        lastFrame = nil
+        return
+      }
+      let now = uptimeNow()
+      if now - lastPalette > 1.0 {
+        lastPalette = now
+        palette = Palette.current()
+      }
+      guard let target = Target.foreground(a.processIdentifier) else {
+        if wallpaper.visible { park(a) }
+        return
+      }
+      background = false
+      if target.rect != lastFrame {
+        quickUntil = now + 0.24
+        lastFrame = target.rect
+      }
+      wallpaper.show(target, palette, mode)
+    }
+    @objc func deactivate(_ n: Notification) {
+      guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+        a.processIdentifier == current?.processIdentifier
+      else { return }
+      if n.name == NSWorkspace.didHideApplicationNotification || a.isHidden {
+        stopPaper()
+      } else if wallpaper.visible {
+        park(a)
+        schedule()
+      }
+      if tracker.intro?.first != nil { tracker.intro?.close("hidden") }
+    }
+    @objc func changeSpace(_ n: Notification) {
+      if let a = current, a.isActive, !a.isHidden { refresh() } else { stopPaper() }
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+      let nc = ws.notificationCenter
+      nc.addObserver(
+        self, selector: #selector(launch(_:)), name: NSWorkspace.didLaunchApplicationNotification,
+        object: nil)
+      nc.addObserver(
+        self, selector: #selector(launch(_:)), name: NSWorkspace.didActivateApplicationNotification,
+        object: nil)
+      nc.addObserver(
+        self, selector: #selector(quit(_:)), name: NSWorkspace.didTerminateApplicationNotification,
+        object: nil)
+      for event in [
+        NSWorkspace.didDeactivateApplicationNotification,
+        NSWorkspace.didHideApplicationNotification,
+      ] {
+        nc.addObserver(self, selector: #selector(deactivate(_:)), name: event, object: nil)
+      }
+      nc.addObserver(
+        self, selector: #selector(changeSpace(_:)),
+        name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+      nc.addObserver(
+        self, selector: #selector(launch(_:)), name: NSWorkspace.didUnhideApplicationNotification,
+        object: nil)
+      for a in NSRunningApplication.runningApplications(withBundleIdentifier: host) where match(a) {
+        tracker.seen.insert(a.processIdentifier)
+        current = a
+        skin = themed(a.processIdentifier)
+        track(a)
+      }
+      note("ready v6.4 existing=\(tracker.seen.count)")
+    }
+    @objc func launch(_ n: Notification) {
+      guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+        match(a)
+      else { return }
+      let pid = a.processIdentifier
+      if tracker.seen.contains(pid) {
+        if current?.processIdentifier == pid { track(a) }
+        return
+      }
+      stopPaper()
+      current = a
+      skin = themed(pid)
+      palette = Palette.current()
+      lastPalette = uptimeNow()
+      if let date = a.launchDate, Date().timeIntervalSince(date) > 30 {
+        tracker.seen.insert(pid)
+        track(a)
+        return
+      }
+      guard tracker.begin(pid, themed: skin) else { return }
+      if skin {
+        // Publish a short-lived claim only for this cold launch, so the in-page fallback defers.
+        let lease = base.appendingPathComponent("native-intro-v6.pid")
+        do { try Data(String(pid).utf8).write(to: lease, options: .atomic) } catch { return }
+      }
+      tracker.intro?.close("replaced")
+      tracker.intro = Intro(
+        pid: pid, name: palette, focused: { !a.isTerminated && !a.isHidden && a.isActive },
+        target: { Target.visible(pid, $0) },
+        finish: { [weak self] reason, _ in
+          guard let self = self else { return }
+          self.tracker.intro = nil
+          if reason != "exit" && reason != "replaced" {
+            self.track(a)
+          }
+        })
+      tracker.intro?.onFadeLayout = { [weak self] w in
+        guard let self = self, !self.skin, a.isActive, !a.isHidden,
+          let front = Target.foreground(pid), front.number == w.number
+        else { return }
+        self.lastFrame = w.rect
+        self.wallpaper.show(w, self.palette, self.pane.current())
+      }
+    }
+    @objc func quit(_ n: Notification) {
+      if let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+        a.bundleIdentifier == host
+      {
+        if current?.processIdentifier == a.processIdentifier {
+          stopPaper()
+          current = nil
+        }
+        tracker.end(a.processIdentifier)
+      }
+    }
+  }
+#endif
