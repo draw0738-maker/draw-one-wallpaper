@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 umask 077
 mkdir -p .build
 shasum -a 256 --check films/SHA256SUMS
-core=(Sources/{Pane,Appearance,Pigment,Art,Curtain}.swift)
+core=(Sources/{Pane,Appearance,Pigment,Style,Art,Curtain}.swift)
 xcrun swiftc -O "${core[@]}" Sources/main.swift -o .build/WhaleCurtain
 codesign --force --sign - .build/WhaleCurtain
 codesign --verify --strict .build/WhaleCurtain
@@ -14,4 +14,9 @@ if [[ "${1:-}" == "--test" ]]; then
         xcrun swiftc -O -D FIXTURE "${core[@]}" "Tests/$suite/main.swift" -o ".build/$suite"
         ".build/$suite" | tee ".build/$suite.log"
     done
+fi
+if [[ "${1:-}" == "--preview" ]]; then
+    mkdir -p .build/previews
+    xcrun swiftc -O -D FIXTURE -D PREVIEW "${core[@]}" Tests/Preview/main.swift -o .build/Preview
+    .build/Preview
 fi

@@ -43,7 +43,7 @@ def spec(base):
                 StandardErrorPath=str(base / "errors.log"))
 
 
-def stage(home):
+def stage(home, style="reading"):
     base, agent = paths(home)
     if present(base) or present(agent):
         raise RuntimeError("安装位置已有文件。请先检查已有安装，程序不会覆盖。")
@@ -59,6 +59,7 @@ def stage(home):
         (payload / "WhaleCurtain").chmod(0o700)
         run("/usr/bin/codesign", "--verify", "--strict", payload / "WhaleCurtain")
         (payload / "owner").write_text(LABEL)
+        (payload / "appearance-style").write_text(style + "\n")
         with agent.open("xb") as out:
             plistlib.dump(spec(base), out)
         try:
@@ -98,7 +99,11 @@ def verify_install(home):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["install", "check", "uninstall", "status"])
-    action = parser.parse_args().action
+    parser.add_argument("--style", choices=["reading", "illustration"], help="安装时选择壁纸效果，默认 reading")
+    args = parser.parse_args()
+    action = args.action
+    if args.style and action != "install":
+        parser.error("--style 仅用于 install，使用中请点菜单栏波浪图标。")
     if sys.platform != "darwin" or os.getuid() == 0:
         raise RuntimeError("请在 macOS 中用普通用户运行，不要使用 sudo。")
     os.umask(0o077)
@@ -107,6 +112,10 @@ def main():
     if action == "status":
         print("服务已载入" if loaded() else "服务未载入")
         print("安装目录", base, "存在" if base.is_dir() else "不存在")
+        if base.is_dir():
+            preference = base / "appearance-style"
+            rich = preference.is_file() and preference.read_bytes().strip() == b"illustration"
+            print("聊天壁纸", "插画版" if rich else "阅读版")
         return
     if action == "uninstall":
         if loaded():
@@ -124,6 +133,8 @@ def main():
             sandbox = Path(work)
             stage(sandbox)
             verify_install(sandbox)
+            preference = paths(sandbox)[0] / "appearance-style"
+            assert preference.read_text().strip() == "reading"
             try:
                 stage(sandbox)
             except RuntimeError:
@@ -132,9 +143,15 @@ def main():
                 raise RuntimeError("重复安装保护未生效")
             archive(sandbox)
             assert not any(present(p) for p in paths(sandbox))
-        print("隔离安装、重复安装保护、归档测试通过。未加载登录项。")
+            stage(sandbox, "illustration")
+            verify_install(sandbox)
+            assert preference.read_text().strip() == "illustration"
+            saved = archive(sandbox)
+            assert (saved / preference.parent.name / preference.name).read_text().strip() == "illustration"
+            assert not any(present(p) for p in paths(sandbox))
+        print("两种效果隔离安装、重复安装保护、归档测试通过。未加载登录项。")
         return
-    stage(home)
+    stage(home, args.style or "reading")
     started = False
     try:
         verify_install(home)
@@ -142,8 +159,8 @@ def main():
         started = True
         log = base / "events.log"
         for _ in range(80):
-            if log.exists() and "ready v6.4" in log.read_text() and loaded():
-                print("已安装。完全退出 Codex 后，从原图标打开即可。")
+            if log.exists() and "ready v6.5" in log.read_text() and loaded():
+                print("已安装。完全退出 Codex 后，从原图标打开。点菜单栏波浪图标可切换阅读版和插画版。")
                 return
             time.sleep(0.2)
         raise RuntimeError("未收到启动确认，请检查登录项和日志。")

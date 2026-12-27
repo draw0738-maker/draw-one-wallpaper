@@ -35,24 +35,32 @@ final class Wallpaper {
   private(set) var modeShown = Pane.standard
   private(set) var parked = false
   private(set) var hideCount = 0
-  // Keep at most two 1672x941 plates for the current appearance only.
-  // Day uses separate pigments on the new tab. Night only changes the mask.
-  private var plates = [Bool: CGImage]()
+  var style = WallpaperStyle.reading
+  private var appliedStyle: WallpaperStyle?
+  // Only the current palette is retained. Reuse the source for the richer
+  // right margin and cache each pigment plate on its first use.
+  private enum Plate { case source, ink, soft }
+  private var plates = [Plate: CGImage]()
   private(set) var decodes = 0
-  private func plate(_ name: String, soft: Bool) -> CGImage? {
-    let day = name == "Day"
-    let key = soft && name == "Day"
-    if name == clip, let hit = plates[key] { return hit }
-    guard
-      let img = NSImage(contentsOf: media.appendingPathComponent(name + ".png"))?.cgImage(
-        forProposedRect: nil, context: nil, hints: nil),
-      let result = pigment(img, day: day, soft: key)
-    else { return nil }
+  private func plate(_ name: String, soft: Bool, vivid: Bool) -> CGImage? {
+    let key: Plate = vivid ? .source : (soft && name == "Day" ? .soft : .ink)
     if name != clip { plates.removeAll(keepingCapacity: true) }
+    if let hit = plates[key] { return hit }
+    if plates[.source] == nil {
+      guard
+        let img = NSImage(contentsOf: media.appendingPathComponent(name + ".png"))?.cgImage(
+          forProposedRect: nil, context: nil, hints: nil)
+      else { return nil }
+      plates[.source] = img
+      decodes += 1
+    }
+    guard let source = plates[.source] else { return nil }
+    if vivid { return source }
+    let result = pigment(source, day: name == "Day", soft: key == .soft)
     plates[key] = result
-    decodes += 1
     return result
   }
+  private var illustrated: Bool { appliedStyle == .illustration && modeShown == .standard }
   private let frontLevel = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1)
   // Inactive: share the normal application level, immediately above the
   // host and below the app in front of it. Do not keep a floating panel.
@@ -64,6 +72,21 @@ final class Wallpaper {
     density.frame = CGRect(origin: CGPoint(x: -art.frame.minX, y: -art.frame.minY), size: b.size)
     wash.frame = b
     trim.frame = b
+    if illustrated {
+      // Account for the sidebar and a centered chat column. Narrow windows
+      // have less spare space, so keep the strong part close to the edge.
+      let edge = min(0.93, 0.5 + 510 / b.width)
+      let blend = min(0.085, (1 - edge) * 0.65)
+      let room = min(1, max(0, (b.width - 1050) / 310))
+      let edgeAlpha = clip == "Day" ? 0.40 + 0.48 * room : 0.32 + 0.23 * room
+      let levels: [CGFloat] =
+        clip == "Day"
+        ? [0.066, 0.052, 0.102, 0.174, 0.225, edgeAlpha, edgeAlpha + 0.04]
+        : [0.11, 0.078, 0.10, 0.165, 0.21, edgeAlpha, edgeAlpha + 0.03]
+      density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
+      density.locations = [0, 0.26, 0.46, max(0.47, edge - 0.10), edge, edge + blend, 1]
+        .map { NSNumber(value: Double($0)) }
+    }
   }
   func park(_ w: Target, reanchor: Bool = false) {
     guard visible, last == w.number else { return hide() }
@@ -133,11 +156,6 @@ final class Wallpaper {
     }
     trim.startPoint = CGPoint(x: 0, y: 0)
     trim.endPoint = CGPoint(x: 0, y: 1)
-    trim.colors = [0.18, 0.82, 1, 1, 0.78, 0.18].map {
-      NSColor.black.withAlphaComponent($0).cgColor
-    }
-    trim.locations = [0, 0.08, 0.16, 0.83, 0.92, 1]
-    density.locations = [0, 0.26, 0.46, 0.615, 0.72, 0.84, 1]
     wash.locations = [0, 0.18, 0.42, 0.73, 1]
   }
   func show(_ w: Target, _ name: String, _ mode: Pane = .standard) {
@@ -148,21 +166,34 @@ final class Wallpaper {
         && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     else { return hide() }
     resume()
-    if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode {
+    if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode
+      && appliedStyle == style
+    {
       return
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    let changed = clip != name || modeShown != mode
+    let changed = clip != name || modeShown != mode || appliedStyle != style
     if changed {
       let day = name == "Day"
-      if clip != name || (modeShown == .start) != gentle {
-        guard let plate = plate(name, soft: gentle) else { return hide() }
-        art.contents = plate
-        clip = name
-      }
+      let vivid = style == .illustration && mode == .standard
+      guard let plate = plate(name, soft: gentle, vivid: vivid && day) else { return hide() }
+      art.contents = plate
+      clip = name
       modeShown = mode
+      appliedStyle = style
+      if vivid {
+        trim.colors = [0.10, 0.20, 0.23, 1, 1, 0.21, 0.12].map {
+          NSColor.black.withAlphaComponent($0).cgColor
+        }
+        trim.locations = [0, 0.12, 0.19, 0.28, 0.90, 0.96, 1]
+      } else {
+        trim.colors = [0.18, 0.82, 1, 1, 0.78, 0.18].map {
+          NSColor.black.withAlphaComponent($0).cgColor
+        }
+        trim.locations = [0, 0.08, 0.16, 0.83, 0.92, 1]
+      }
       density.locations =
         gentle ? [0, 0.26, 0.46, 0.57, 0.68, 0.84, 1] : [0, 0.26, 0.46, 0.615, 0.72, 0.84, 1]
       let hue =
@@ -176,23 +207,27 @@ final class Wallpaper {
           ? (gentle ? [0.061, 0.038, 0.014, 0.021, 0.026] : [0.104, 0.068, 0.035, 0.044, 0.051])
           : [0.097, 0.064, 0.024, 0.036, 0.052]
       wash.colors = tints.map { hue.withAlphaComponent($0).cgColor }
-      let alphas: [CGFloat] =
-        mode == .reading
-        ? (day
-          ? [0.055, 0.055, 0.048, 0.041, 0.043, 0.055, 0.046]
-          : [0.08, 0.07, 0.064, 0.059, 0.062, 0.075, 0.065])
-        : gentle
+      if !vivid {
+        let alphas: [CGFloat] =
+          mode == .reading
           ? (day
-            ? [0.075, 0.05, 0.055, 0.095, 0.151, 0.175, 0.166]
-            : [0.11, 0.078, 0.092, 0.158, 0.246, 0.27, 0.25])
-          : day
-            ? [0.095, 0.072, 0.097, 0.114, 0.245, 0.30, 0.282]
-            : [0.11, 0.078, 0.092, 0.158, 0.243, 0.26, 0.24]
-      density.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
+            ? [0.055, 0.055, 0.048, 0.041, 0.043, 0.055, 0.046]
+            : [0.08, 0.07, 0.064, 0.059, 0.062, 0.075, 0.065])
+          : gentle
+            ? (day
+              ? [0.075, 0.05, 0.055, 0.095, 0.151, 0.175, 0.166]
+              : [0.11, 0.078, 0.092, 0.158, 0.246, 0.27, 0.25])
+            : day
+              ? [0.095, 0.072, 0.097, 0.114, 0.245, 0.30, 0.282]
+              : [0.11, 0.078, 0.092, 0.158, 0.243, 0.26, 0.24]
+        density.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
+      }
     }
     updateFrame(w)
     let b = panel.contentView!.bounds
-    if !visible { panel.orderFrontRegardless() }
+    #if !PREVIEW
+      if !visible { panel.orderFrontRegardless() }
+    #endif
     if !visible || last != w.number {
       note("wallpaper visible clip=\(name) size=\(Int(b.width))x\(Int(b.height))")
     }

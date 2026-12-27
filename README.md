@@ -2,7 +2,25 @@
 
 给 macOS 上的 Codex 加一段 11 秒的手绘线稿开场。沿用平时的 Codex 图标，动画贴着原窗口播放，最后淡入同一幅壁纸。浅色用「晨雾」，深色用「暮蓝」。
 
-**[下载 v6.4 安装包与源码](https://github.com/draw0738-maker/codex-whale-ink/releases/tag/v6.4)**　·　[壁纸目录](wallpapers/README.md)　·　[安装和卸载](docs/INSTALL.md)　·　[实现与测试](docs/TECHNICAL.md)
+**[下载 v6.5 安装包与源码](https://github.com/draw0738-maker/codex-whale-ink/releases/tag/v6.5)**　·　[壁纸目录](wallpapers/README.md)　·　[安装和卸载](docs/INSTALL.md)　·　[实现与测试](docs/TECHNICAL.md)
+
+## Codex 对话界面预览
+
+打开 Codex，点 Mac 屏幕顶部菜单栏的**波浪图标**，选择 **阅读版** 或 **插画版**。两种效果随时切换，自动记住选择，浅色和深色共用这一偏好。
+
+| 阅读版 · 默认 | 插画版 |
+| :---: | :---: |
+| 为了让正文和表格容易读，壁纸整体淡化 | 右侧人物更清晰，正文和输入区仍会淡化 |
+| [![日间阅读版](docs/previews/Day-reading.png)](docs/previews/Day-reading.png) | [![日间插画版](docs/previews/Day-illustration.png)](docs/previews/Day-illustration.png) |
+| [晨雾 · 阅读版大图](docs/previews/Day-reading.png) | [晨雾 · 插画版大图](docs/previews/Day-illustration.png) |
+| [![夜间阅读版](docs/previews/Night-reading.png)](docs/previews/Night-reading.png) | [![夜间插画版](docs/previews/Night-illustration.png)](docs/previews/Night-illustration.png) |
+| [暮蓝 · 阅读版大图](docs/previews/Night-reading.png) | [暮蓝 · 插画版大图](docs/previews/Night-illustration.png) |
+
+四张图使用[示例对话窗口](Tests/Preview/main.swift)和 v6.5 实际壁纸图层渲染，采用[建议配色](docs/INSTALL.md)，不含真实对话。客户端布局、窗口宽度和底色会影响观感。窗口较窄时，插画版也会降低右侧浓度。
+
+喜欢早期设计稿的构图，可以下载[日间设计图](docs/previews/Day-design.png)和[夜间设计图](docs/previews/Night-design.png)。插画版沿用画面主体，设计稿中独立的消息底卡仅作示意，普通安装保留 Codex 原生控件。
+
+## 壁纸与启动动画
 
 | 晨雾 · 浅色 | 暮蓝 · 深色 |
 | :---: | :---: |
@@ -14,7 +32,7 @@
 只想要图片或视频，直接点上表下载即可。要随 Codex 自动播放，需要在 Mac 上安装一次助手。
 
 1. 安装 Apple 命令行工具。已有 Xcode 或 Command Line Tools 可跳过。首次安装在终端运行 `xcode-select --install`，等安装结束。
-2. 下载并解压 [v6.4 的 ZIP](https://github.com/draw0738-maker/codex-whale-ink/releases/download/v6.4/Codex-Whale-Ink-v6.4.zip)，检查源码后双击 `Install.command`。也可在解压目录运行 `python3 install.py install`。无需 sudo。
+2. 下载并解压 [v6.5 的 ZIP](https://github.com/draw0738-maker/codex-whale-ink/releases/download/v6.5/Codex-Whale-Ink-v6.5.zip)，检查源码后双击 `Install.command`。也可在解压目录运行 `python3 install.py install`。无需 sudo。
 3. 保存工作，按 ⌘Q 完全退出 Codex，再点原图标。点击画面可以跳过动画，切回已打开的窗口不会重播。
 
 项目提供本地编译的源码包。已在 Apple 芯片的 Mac 上测试。系统若阻止运行，请先查看[安装说明](docs/INSTALL.md)。Windows 和 Linux 可以使用图片、视频和 WebP。
@@ -22,8 +40,8 @@
 ## 窗口里的效果
 
 - **开场**按 Codex 实际窗口大小播放，不自动放大或缩小。手动拖动时跟随，片尾只改变透明度。
-- **聊天**保留右侧插画，正文区域减少叠色。新标签页使用柔和版本。
-- **阅读**打开 Markdown、代码、文件或审阅页时降低整窗壁纸浓度。日间最高 5.5%，夜间最高 8%。
+- **聊天**使用菜单栏选定的效果。新标签页使用柔和版本。
+- **两种效果都保护文字**。打开 Markdown、代码、文件或审阅页时降低整窗壁纸浓度。日间最高 5.5%，夜间最高 8%。
 - **浏览网页**识别到右侧网页标签后撤掉整层装饰，切回后恢复。分屏时左侧聊天也会受影响。
 
 ## 安装前请了解

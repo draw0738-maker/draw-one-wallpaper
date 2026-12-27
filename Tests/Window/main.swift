@@ -62,6 +62,65 @@ for s in screens {
 note("PASS 3 displays x 4 shapes, right aligned art")
 let art = Wallpaper()
 art.panel.alphaValue = 0.01
+func styleTests() throws {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let menu = StyleMenu(directory: dir)
+  require(menu.selection == .reading && menu.menu.items[1].state == .on, "reading default")
+  let target = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 1440, height: 810))
+  var name = "Day"
+  menu.onChange = { style in
+    art.style = style
+    art.show(target, name)
+  }
+  func peak() -> CGFloat { (art.density.colors as! [CGColor]).map { $0.alpha }.max()! }
+  for palette in ["Day", "Night"] {
+    name = palette
+    let day = name == "Day"
+    art.show(target, name)
+    let original = art.art.contents as AnyObject
+    let hides = art.hideCount
+    let decodes = art.decodes
+    let panelID = art.panel.windowNumber
+    for i in 0..<20 {
+      menu.menu.performActionForItem(at: 2)
+      require(menu.menu.items[2].state == .on && menu.menu.items[1].state == .off, "menu check")
+      require(StyleMenu(directory: dir).selection == .illustration, "restore selection")
+      require(peak() > (day ? 0.9 : 0.55) && art.panel.ignoresMouseEvents, "illustration contrast")
+      let margin = art.density.locations![4].doubleValue
+      art.show(Target(number: 1, rect: CGRect(x: 0, y: 0, width: 740, height: 560)), name)
+      require(
+        peak() < 0.46 && art.density.locations![4].doubleValue > margin, "small chat protection")
+      art.show(target, name, .reading)
+      require(
+        peak() <= (day ? 0.0551 : 0.0801) && original === art.art.contents as AnyObject,
+        "document protection")
+      art.show(target, name, .start)
+      require(art.density.locations?[3].doubleValue == 0.57, "soft new tab")
+      art.show(target, name)
+      require(peak() > 0.55, "illustration restored")
+      menu.menu.performActionForItem(at: 1)
+      require(peak() <= 0.301 && original === art.art.contents as AnyObject, "reading restored")
+      require(
+        art.panel.windowNumber == panelID && art.hideCount == hides && art.decodes == decodes
+          && art.visible, "reuse on switch")
+      if i == 0 { require(StyleMenu(directory: dir).selection == .reading, "saved reading") }
+    }
+    menu.menu.performActionForItem(at: 2)
+    art.show(target, name, .webpage)
+    require(!art.visible && !art.panel.isVisible, "illustration website clear")
+    menu.menu.performActionForItem(at: 1)
+    art.hide()
+    note(
+      "PASS 40 menu changes, saved style, resize, reading, start, webpage, no hides or re-decodes "
+        + name)
+  }
+  try Data("bad".utf8).write(to: dir.appendingPathComponent("appearance-style"))
+  require(StyleMenu(directory: dir).selection == .reading, "invalid style fallback")
+  note("PASS invalid preference fallback")
+}
+try styleTests()
 let small = CGRect(x: 150, y: 110, width: 1239, height: 839)
 func row(_ owner: Int, _ index: Int, _ r: CGRect) -> [String: Any] {
   [
@@ -111,6 +170,7 @@ func runCase() {
   }
   let topic = cases.removeFirst()
   let fixed = topic.hasPrefix("fixed")
+  art.style = fixed ? .illustration : .reading
   let requestedRect = topic == "fixedNight" ? CGRect(x: 48, y: 87, width: 1099, height: 812) : small
   var visibleSamples = 0
   var focus = true
@@ -143,6 +203,9 @@ func runCase() {
           saw && handedOff && art.visible && moves == 0 && visibleSamples > 80
             && uptimeNow() - begin >= 11.45, "fixed window duration")
         require(art.panel.frame == startRect && !tracker.intro!.panel.isVisible, "fixed handoff")
+        require(
+          (art.density.colors as! [CGColor]).last!.alpha > (name == "Day" ? 0.6 : 0.35),
+          "fixed illustration handoff")
         note(
           "PASS fixed bounds " + name + " " + String(Int(startRect.width)) + "x"
             + String(Int(startRect.height)) + " samples=" + String(visibleSamples) + " changes=0")

@@ -313,6 +313,7 @@ final class Tracker {
     let ws = NSWorkspace.shared
     let wallpaper = Wallpaper()
     let pane = PaneReader()
+    let styles = StyleMenu(directory: base)
     var timer: Timer?
     var current: NSRunningApplication?
     var skin = false
@@ -411,6 +412,12 @@ final class Tracker {
       if let a = current, a.isActive, !a.isHidden { refresh() } else { stopPaper() }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+      wallpaper.style = styles.selection
+      styles.onChange = { [weak self] style in
+        guard let self = self else { return }
+        self.wallpaper.style = style
+        if let a = self.current { self.track(a) }
+      }
       let nc = ws.notificationCenter
       nc.addObserver(
         self, selector: #selector(launch(_:)), name: NSWorkspace.didLaunchApplicationNotification,
@@ -439,7 +446,8 @@ final class Tracker {
         skin = themed(a.processIdentifier)
         track(a)
       }
-      note("ready v6.4 existing=\(tracker.seen.count)")
+      styles.display(current != nil && !skin)
+      note("ready v6.5 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -453,6 +461,7 @@ final class Tracker {
       stopPaper()
       current = a
       skin = themed(pid)
+      styles.display(!skin)
       palette = Palette.current()
       lastPalette = uptimeNow()
       if let date = a.launchDate, Date().timeIntervalSince(date) > 30 {
@@ -492,6 +501,7 @@ final class Tracker {
         if current?.processIdentifier == a.processIdentifier {
           stopPaper()
           current = nil
+          styles.display(false)
         }
         tracker.end(a.processIdentifier)
       }
