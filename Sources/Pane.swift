@@ -23,7 +23,7 @@ struct WebSplit: Equatable {
   }
   func width(in window: CGFloat) -> CGFloat {
     let edge = floor(divider(window, sidebar) - 48)
-    return window >= 720 && edge >= inset + 120 ? edge : 0
+    return window >= 720 && edge >= sidebar + 120 ? edge : 0
   }
 }
 
@@ -36,7 +36,14 @@ struct DividerGuard {
   private var side: CGFloat?
   private var pending: WebSplit?
   private var dragging = false
+  private var offset: CGFloat = 0
+  private static let minimum: CGFloat = 320
   private(set) var collapsed = false
+  private(set) var atRightStop = false
+
+  mutating func reopenRight() {
+    pending = WebSplit(0)
+  }
 
   mutating func release() {
     anchor = nil
@@ -51,7 +58,7 @@ struct DividerGuard {
     _ saved: WebSplit, width w: CGFloat, sidebar: CGFloat,
     down: Bool, pointer p: CGPoint?
   ) -> WebSplit? {
-    guard !collapsed else { return nil }
+    guard !collapsed || dragging else { return nil }
     // Accept persistence only when it agrees with the observed release.
     if !dragging, let held = pending,
       abs(held.divider(w, side ?? 0) - saved.divider(w, side ?? 0)) < 8
@@ -60,12 +67,24 @@ struct DividerGuard {
     }
     let layout = pending ?? saved
     if down, let p = p, p.y > 44 {
-      let candidates: [CGFloat] = [0, sidebar]
-      if let best = candidates.min(by: {
-        abs(layout.divider(w, $0) - p.x) < abs(layout.divider(w, $1) - p.x)
-      }), abs(layout.divider(w, best) - p.x) <= 24, w > best + 640 {
-        anchor = p
-        candidate = best
+      // A release can be saved late. Allow a new drag to start at the
+      // stored position, the observed position, or either minimum stop.
+      let sides: [CGFloat] = [side ?? sidebar, 0, sidebar]
+      var distance = CGFloat.infinity
+      for left in sides where w > left + 2 * Self.minimum {
+        let stops: [(CGFloat, CGFloat)] = [
+          (layout.divider(w, left), 24), (saved.divider(w, left), 16),
+          (left + Self.minimum, 10), (w - Self.minimum, 10),
+        ]
+        for (edge, tolerance) in stops {
+          let delta = abs(edge - p.x)
+          if delta <= tolerance && delta < distance {
+            distance = delta
+            anchor = p
+            candidate = left
+            offset = abs(edge - p.x) <= 10 ? edge - p.x : 0
+          }
+        }
       }
     }
     if let origin = anchor, let p = p {
@@ -79,18 +98,20 @@ struct DividerGuard {
         }
       }
       if dragging {
-        if p.x < left + 308 {
-          collapsed = true
-          release()
-          return nil
-        }
-        let span = max(1, w - left - 640)
-        pending = WebSplit(Double(min(1, max(0, (w - 320 - p.x) / span))))
+        // Both panes clamp at their minimum before the shell folds one.
+        // Keep the gesture alive so reversing direction also restores it.
+        let chat = p.x + offset - left
+        atRightStop = p.x + offset > w - Self.minimum / 2
+        collapsed = chat < Self.minimum / 2
+        if collapsed { return nil }
+        let span = max(1, w - left - 2 * Self.minimum)
+        let progress = (chat - Self.minimum) / span
+        pending = WebSplit(Double(1 - min(1, max(0, progress))))
       }
     }
     var result = pending ?? saved
     result.sidebar = side ?? 0
-    result.inset = side ?? sidebar
+    result.inset = min(side ?? sidebar, max(0, result.width(in: w) - 120))
     return result.width(in: w) > 0 ? result : nil
   }
 }
@@ -103,6 +124,8 @@ struct PaneGuard {
   private var protectUntil = 0.0
   private var navigationHeld = false
   private var restoring = false
+  private var closedAtRight: Double?
+  private var reopeningUntil: Double?
 
   mutating func cancelPress() {
     pressed = false
@@ -116,11 +139,27 @@ struct PaneGuard {
     let down = pointer != nil && !pressed
     pressed = pointer != nil
     if !pressed { divider.release() }
+    if last == .webpage && mode == .standard && divider.atRightStop {
+      closedAtRight = now
+    }
+    if sidebar != lastSidebar || mode == .reading || mode == .start {
+      closedAtRight = nil
+      reopeningUntil = nil
+    }
     if sidebar != lastSidebar && !divider.collapsed { divider = DividerGuard() }
     lastSidebar = sidebar
     if down, let p = pointer, p.x >= 0, p.x < width, p.y >= 0,
       p.x < sidebar || p.y <= 44
     {
+      // Immediately reopening a browser just folded by a rightward drag
+      // restores its minimum width even if the saved fraction is stale.
+      reopeningUntil = nil
+      if let closed = closedAtRight, mode == .standard, now - closed < 10,
+        p.y <= 44 && width - p.x <= 48
+      {
+        reopeningUntil = now + 2
+      }
+      closedAtRight = nil
       navigationHeld = true
       if divider.collapsed {
         // The exit-full-view control restores the minimum chat width.
@@ -149,6 +188,9 @@ struct PaneGuard {
     guard mode == .webpage, let layout = split else {
       return (false, nil)
     }
+    if let until = reopeningUntil, now <= until { divider.reopenRight() }
+    reopeningUntil = nil
+    closedAtRight = nil
     let clipped = divider.resolve(
       layout, width: width, sidebar: sidebar, down: down, pointer: pointer)
     return (false, clipped)

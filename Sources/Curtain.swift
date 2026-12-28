@@ -420,6 +420,7 @@ final class Tracker {
         return
       }
       styles.showContext(mode, canSplit: result.split != nil)
+      wallpaper.sidebarWidth = pane.sidebar
       wallpaper.show(target, palette, mode, split: result.split)
     }
     func refresh() {
@@ -501,7 +502,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.3 existing=\(tracker.seen.count)")
+      note("ready v6.6.4 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

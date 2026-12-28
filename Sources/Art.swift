@@ -30,6 +30,9 @@ final class Wallpaper {
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let art = CALayer(), wash = CAGradientLayer(), density = CAGradientLayer(),
     trim = CAGradientLayer()
+  let sidebarArt = CALayer(), sidebarFade = CAGradientLayer()
+  var sidebarWidth: CGFloat = 280
+  private var appliedSidebar: CGFloat?
   var last: Int?
   var clip: String = ""
   private(set) var modeShown = Pane.standard
@@ -96,7 +99,20 @@ final class Wallpaper {
     art.frame = full.offsetBy(dx: b.maxX - full.maxX, dy: 0)
     density.frame = b.offsetBy(dx: -art.frame.minX, dy: -art.frame.minY)
     wash.frame = b
-    trim.frame = b
+    trim.frame = CGRect(x: 0, y: 0, width: b.maxX, height: b.height)
+    // The left edge of the original image is blank. Reuse a muted strip
+    // of the ribbon and hair without duplicating the face or decoding again.
+    let left = min(webSplit?.inset ?? sidebarWidth, b.maxX)
+    let h = b.height
+    let ribbonWidth = max(h * 16 / 9, left * 3.4)
+    let ribbonHeight = ribbonWidth * 9 / 16
+    sidebarArt.frame = CGRect(
+      x: left / 2 - ribbonWidth * 0.67,
+      y: (h - ribbonHeight) / 2, width: ribbonWidth, height: ribbonHeight)
+    sidebarFade.frame = CGRect(
+      x: -sidebarArt.frame.minX, y: -sidebarArt.frame.minY,
+      width: left, height: h)
+    sidebarArt.isHidden = left < 1
     if illustrated(modeShown) {
       if modeShown == .webpage {
         let room = min(1, max(0, (b.width - 280) / 740))
@@ -191,12 +207,17 @@ final class Wallpaper {
     root.masksToBounds = true
     root.cornerCurve = .continuous
     root.addSublayer(wash)
+    root.addSublayer(sidebarArt)
     root.addSublayer(art)
     root.mask = trim
     art.contentsGravity = .resize
     art.minificationFilter = .trilinear
     art.mask = density
-    for g in [wash, density] {
+    sidebarArt.mask = sidebarFade
+    sidebarArt.minificationFilter = .trilinear
+    sidebarFade.locations = [0, 0.25, 0.78, 1]
+    sidebarFade.colors = [0.48, 0.72, 1.0, 0.0].map { NSColor.black.withAlphaComponent($0).cgColor }
+    for g in [wash, density, sidebarFade] {
       g.startPoint = CGPoint(x: 0, y: 0.5)
       g.endPoint = CGPoint(x: 1, y: 0.5)
     }
@@ -238,7 +259,7 @@ final class Wallpaper {
   private func paint(_ w: Target, _ name: String, _ mode: Pane, _ split: WebSplit?) {
     let gentle = mode == .start
     if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode
-      && appliedStyle == style && split == webSplit
+      && appliedStyle == style && appliedSidebar == sidebarWidth && split == webSplit
     {
       return
     }
@@ -246,12 +267,15 @@ final class Wallpaper {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     webSplit = split
+    appliedSidebar = sidebarWidth
     let changed = clip != name || modeShown != mode || appliedStyle != style
     if changed {
       let day = name == "Day"
       let vivid = illustrated(mode)
       guard let plate = plate(name, soft: gentle, vivid: vivid && day) else { return hide() }
       art.contents = plate
+      sidebarArt.contents = plate
+      sidebarArt.opacity = mode == .reading ? 0.045 : style == .illustration ? 0.12 : 0.065
       clip = name
       modeShown = mode
       appliedStyle = style

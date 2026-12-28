@@ -110,14 +110,22 @@ func checkSplitPixels(_ target: Target, _ layout: WebSplit) {
   }
   let pixels = ctx.data!.assumingMemoryBound(to: UInt8.self)
   var marked = 0
+  var sidebarPixels = 0
   for y in 0..<height {
     for x in 0..<width where pixels[(y * width + x) * 4 + 3] != 0 {
-      require(x < edge && x >= Int(ceil(layout.inset)), "web or sidebar pixels changed")
+      require(x < edge, "web pixels changed")
+      if x < Int(floor(layout.inset)) {
+        sidebarPixels += 1
+        require(pixels[(y * width + x) * 4 + 3] <= 32, "muted sidebar")
+      }
       require(pixels[(y * width + x) * 4 + 3] <= 47, "split alpha cap")
       marked += 1
     }
   }
-  require(edge == 0 ? marked == 0 : marked > 1000, "chat artwork")
+  require(edge == 0 ? marked == 0 : marked - sidebarPixels > 1000, "chat artwork")
+  if edge > 0 && layout.inset > 160 {
+    require(sidebarPixels > 1000, "visible sidebar texture")
+  }
 }
 
 func navigationTests(_ name: String) {
@@ -177,14 +185,14 @@ func navigationTests(_ name: String) {
   update(2, 1630)
   update(2.1, 1820)
   require(update(2.2) == start, "selection within web content")
-  update(3, 974)
+  update(3, saved.divider(w, sidebar))
   for x in stride(from: 940, through: 620, by: -20) {
     let split = update(3.1, CGFloat(x))!
     require(abs(art.trim.frame.maxX - CGFloat(x) + 48) <= 1, "following drag left")
     require(split.inset == sidebar, "sidebar calibrated")
   }
   checkSplitPixels(target, update(3.3, 615)!)
-  update(3.4, 560)
+  update(3.4, 420)
   update(3.5, 310)
   require(!art.visible, "full browser while held")
   update(3.6)
@@ -198,7 +206,7 @@ func navigationTests(_ name: String) {
   let restored = update(9.9)!
   require(art.trim.frame.maxX <= sidebar + 320, "restore at minimum chat")
   checkSplitPixels(target, restored)
-  update(10, 616)
+  update(10, 614)
   for x in stride(from: 650, through: 1540, by: 10) {
     update(10.1, CGFloat(x))
     require(abs(art.trim.frame.maxX - CGFloat(x) + 48) <= 1, "following drag right")
@@ -225,6 +233,84 @@ func navigationTests(_ name: String) {
   note(
     "PASS navigation delay, bidirectional divider, collapse, stale release, restore, scroll " + name
   )
+}
+
+func reversalTests(_ name: String) {
+  let target = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 2138, height: 1289))
+  let sidebar: CGFloat = 294
+  let old = WebSplit(0.8)!
+  var guardState = PaneGuard()
+  var tick = 0.0
+  @discardableResult
+  func move(_ x: CGFloat?, _ expectedEdge: CGFloat?, _ ratio: WebSplit? = nil) -> WebSplit? {
+    tick += 0.02
+    let step = guardState.resolve(
+      .webpage, split: ratio ?? old, width: target.rect.width,
+      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: 440) }, now: tick)
+    art.show(target, name, .webpage, split: step.split)
+    if let edge = expectedEdge {
+      require(art.visible && abs(art.trim.frame.maxX - edge + 48) < 1.1, "split clamp or reversal")
+      require(art.art.frame.size == artBox(target.rect.size).size, "preserve whole-window size")
+    } else {
+      require(!art.visible, "fold at half minimum")
+    }
+    return step.split
+  }
+  // The host reopened at the rightmost stop with a stale saved ratio.
+  var state = PaneGuard()
+  let initial = state.resolve(
+    .webpage, split: WebSplit(1), width: 2138,
+    sidebar: sidebar, pointer: nil, now: 0)
+  require(initial.split != nil, "minimum split remains visible on startup")
+  guardState = state
+  _ = guardState.resolve(
+    .webpage, split: old, width: 2138, sidebar: sidebar,
+    pointer: CGPoint(x: 1818, y: 440), now: 0.01)
+  move(1450, 1450)
+  move(1160, 1160)
+  move(614, 614)
+  let narrow = move(576, 614)!
+  checkSplitPixels(target, narrow)
+  move(474, 614)
+  move(455, 614)
+  move(430, nil)
+  move(600, 614)
+  move(980, 980)
+  move(576, 614)
+  move(nil, 614)
+  tick += 5
+  move(nil, 614)
+  move(614, 614)
+  move(1190, 1190)
+  let expanded = move(1620, 1620)!
+  checkSplitPixels(target, expanded)
+  move(nil, 1620)
+  let wideSize = art.art.frame.size
+  let smaller = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 1500, height: 900))
+  art.show(smaller, name, .webpage, split: expanded)
+  require(
+    art.art.frame.size == artBox(smaller.rect.size).size && art.art.frame.width < wideSize.width
+      && art.art.frame.height < wideSize.height,
+    "outer window resizes artwork proportionally")
+  checkSplitPixels(smaller, expanded)
+  state = PaneGuard()
+  func right(_ time: Double, _ mode: Pane, _ x: CGFloat? = nil, _ y: CGFloat = 400) -> WebSplit? {
+    state.resolve(
+      mode, split: mode == .webpage ? old : nil, width: 2138,
+      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: y) }, now: time
+    ).split
+  }
+  _ = right(1, .webpage, old.divider(2138, 294))
+  _ = right(1.5, .webpage, 2070)
+  _ = right(1.6, .webpage)
+  _ = right(2, .standard)
+  _ = right(3, .standard, 2110, 24)
+  _ = right(3.1, .standard)
+  _ = right(3.5, .webpage)
+  require(right(4, .webpage)?.width(in: 2138) == 1770, "reopen at last right stop")
+  _ = right(5, .webpage, 1818)
+  require(right(5.1, .webpage, 1100)?.width(in: 2138) == 1052, "regrab after reopening")
+  note("PASS split reversal, both stops, delayed save, sidebar, host resize " + name)
 }
 
 func splitTests(_ menu: StyleMenu, _ name: String) {
@@ -278,6 +364,7 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
   require(art.trim.frame.size == wide.rect.size, "restore full clip after webpage")
   art.show(wide, name, .webpage, split: half)
   navigationTests(name)
+  reversalTests(name)
   let panoramic = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 2000, height: 600))
   art.show(panoramic, name)
   let full = art.art.frame
