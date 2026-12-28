@@ -313,6 +313,53 @@ func reversalTests(_ name: String) {
   note("PASS split reversal, both stops, delayed save, sidebar, host resize " + name)
 }
 
+// Compare rendered pixels on either side of the sidebar boundary. A second
+// stationary crop would fail both the motion and the seam checks.
+func continuousArtworkTests(_ name: String) {
+  let w = 1440
+  let h = 810
+  let left = 270
+  let shift = 64
+  let target = Target(number: 1, rect: CGRect(x: 0, y: 0, width: w, height: h))
+  func sample(_ edge: Int) -> [UInt32] {
+    var split = WebSplit(Double(w - 320 - edge) / Double(w - left - 640))!
+    split.sidebar = CGFloat(left)
+    split.inset = CGFloat(left)
+    art.show(target, name, .webpage, split: split)
+    require(
+      art.trim.frame.minX == 0 && art.art.frame.minX + art.density.frame.minX == 0,
+      "no independent sidebar crop")
+    require(art.trim.frame.width == art.density.frame.width, "mask spans sidebar and chat")
+    require(art.art.frame.maxX == CGFloat(edge - 48), "exact test edge")
+    let ctx = CGContext(
+      data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    CATransaction.flush()
+    art.panel.contentView!.layer!.render(in: ctx)
+    return Array(
+      UnsafeBufferPointer(start: ctx.data!.assumingMemoryBound(to: UInt32.self), count: w * h))
+  }
+  let first = sample(670)
+  let second = sample(670 + shift)
+  var different = 0
+  var mismatches = 0
+  var crossing = 0
+  for y in 100..<700 {
+    for x in 15..<left + 8 {
+      let i = y * w + x
+      if first[i] != second[i] { different += 1 }
+      if x < left && x + shift >= left && first[i] != 0 { crossing += 1 }
+      if x + shift < left + 44 && first[i] != second[i + shift] { mismatches += 1 }
+    }
+  }
+  note("sidebar motion \(name) changed=\(different) crossing=\(crossing) mismatch=\(mismatches)")
+  require(
+    different > 1000 && crossing > 1000 && mismatches < 200,
+    "same image translates from sidebar into chat")
+  require(sample(670) == first, "reversing drag restores original pixels")
+  note("PASS continuous artwork across sidebar and chat " + name)
+}
+
 func splitTests(_ menu: StyleMenu, _ name: String) {
   let wide = Target(number: 1, rect: CGRect(x: 30, y: 30, width: 1440, height: 810))
   let half = WebSplit(0.5)!
@@ -365,6 +412,7 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
   art.show(wide, name, .webpage, split: half)
   navigationTests(name)
   reversalTests(name)
+  continuousArtworkTests(name)
   let panoramic = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 2000, height: 600))
   art.show(panoramic, name)
   let full = art.art.frame

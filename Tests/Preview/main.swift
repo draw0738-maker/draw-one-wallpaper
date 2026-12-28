@@ -134,7 +134,6 @@ func render(_ night: Bool, _ style: WallpaperStyle) {
   icon("arrow.up", 1271, 732, 21, night ? color(0x202534) : .white)
   cg.restoreGState()
   NSGraphicsContext.restoreGraphicsState()
-  paperLayer.sidebarWidth = 270
   paperLayer.style = style
   let bounds = CGRect(x: 0, y: 0, width: width, height: height)
   paperLayer.show(Target(number: 1, rect: bounds), name, .standard)
