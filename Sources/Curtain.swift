@@ -323,6 +323,7 @@ final class Tracker {
     var quickUntil: Double = 0
     var background = false
     var webActive = false
+    var divider = DividerGuard()
     func stopPaper() {
       wallpaper.hide()
       timer?.invalidate()
@@ -331,6 +332,7 @@ final class Tracker {
       quickUntil = 0
       background = false
       webActive = false
+      divider = DividerGuard()
     }
     func schedule() {
       timer?.invalidate()
@@ -342,7 +344,8 @@ final class Tracker {
       }
       let quick = uptimeNow() < quickUntil
       let interval: TimeInterval =
-        background ? 0.22 : (webActive ? 0.10 : (quick ? 1.0 / 60 : 0.07))
+        background
+        ? 0.22 : (quick ? 1.0 / 60 : (webActive ? (wallpaper.visible ? 0.032 : 0.10) : 0.07))
       let t = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.refresh() }
       timer = t
       t.tolerance = interval * 0.08
@@ -364,18 +367,35 @@ final class Tracker {
       guard wallpaper.parkChecked(w, rows: rows, height: h) else { return stopPaper() }
       background = true
     }
+    func draw(_ target: Target, mode: Pane, now: Double) {
+      var split = pane.split
+      if mode == .webpage, let layout = split, wallpaper.style == .illustration {
+        var pointer: CGFloat?
+        if NSEvent.pressedMouseButtons & 1 != 0 {
+          let location = NSEvent.mouseLocation
+          if location.y >= target.rect.minY && location.y <= target.rect.maxY {
+            pointer = location.x - target.rect.minX
+            quickUntil = now + 0.24
+          }
+        }
+        split = divider.constrain(layout, width: target.rect.width, pointerX: pointer, now: now)
+      } else {
+        divider = DividerGuard()
+      }
+      styles.showContext(mode, canSplit: split != nil && target.rect.width >= 720)
+      wallpaper.show(target, palette, mode, split: split)
+    }
     func refresh() {
       guard let a = current, !a.isTerminated, !a.isHidden, !skin, tracker.intro == nil else {
         return stopPaper()
       }
       defer { schedule() }
       guard a.isActive else { return park(a) }
-      // Skip window enumeration and palette I/O as long as a website owns
-      // the right pane. Remove the paper before checking for occlusion.
       let mode = pane.current()
-      styles.showContext(mode)
       webActive = mode == .webpage
-      if webActive {
+      if webActive && (wallpaper.style == .reading || pane.split == nil) {
+        styles.showContext(mode, canSplit: pane.split != nil)
+        divider = DividerGuard()
         wallpaper.hide()
         background = false
         lastFrame = nil
@@ -387,6 +407,7 @@ final class Tracker {
         palette = Palette.current()
       }
       guard let target = Target.foreground(a.processIdentifier) else {
+        if webActive && wallpaper.modeShown != .webpage { wallpaper.hide() }
         if wallpaper.visible { park(a) }
         return
       }
@@ -395,7 +416,7 @@ final class Tracker {
         quickUntil = now + 0.24
         lastFrame = target.rect
       }
-      wallpaper.show(target, palette, mode)
+      draw(target, mode: mode, now: now)
     }
     @objc func deactivate(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -448,7 +469,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.5.1 existing=\(tracker.seen.count)")
+      note("ready v6.6 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -492,7 +513,7 @@ final class Tracker {
           let front = Target.foreground(pid), front.number == w.number
         else { return }
         self.lastFrame = w.rect
-        self.wallpaper.show(w, self.palette, self.pane.current())
+        self.draw(w, mode: self.pane.current(), now: uptimeNow())
       }
     }
     @objc func quit(_ n: Notification) {

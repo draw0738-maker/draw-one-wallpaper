@@ -40,9 +40,11 @@ final class Wallpaper {
       // The menu may temporarily take focus. Repaint the existing panel
       // without raising it above another app or unhiding a web page.
       guard style != oldValue, visible, let id = last else { return }
-      paint(Target(number: id, rect: panel.frame), clip, modeShown)
+      if modeShown == .webpage && style == .reading { return hide() }
+      paint(Target(number: id, rect: panel.frame), clip, modeShown, webSplit)
     }
   }
+  private var webSplit: WebSplit?
   private var appliedStyle: WallpaperStyle?
   // Only the current palette is retained. Reuse the source for the richer
   // right margin and cache each pigment plate on its first use.
@@ -68,20 +70,40 @@ final class Wallpaper {
     return result
   }
   private func illustrated(_ mode: Pane) -> Bool {
-    style == .illustration && (mode == .standard || mode == .start)
+    style == .illustration && (mode == .standard || mode == .start || mode == .webpage)
   }
   private let frontLevel = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1)
   // Inactive: share the normal application level, immediately above the
   // host and below the app in front of it. Do not keep a floating panel.
   private func updateFrame(_ w: Target) {
     panel.setFrame(w.rect, display: false)
-    let b = panel.contentView!.bounds
+    var b = panel.contentView!.bounds
+    if let split = webSplit {
+      b.size.width = split.width(in: b.width)
+      // The root mask clips the tint and the image together. Keep the same
+      // full panel for window stacking and avoid resizing the host.
+      if b.width <= 0 {
+        trim.frame = .zero
+        return
+      }
+    }
     panel.contentView!.layer!.cornerRadius = display(w.rect)?.frame == w.rect ? 0 : 16
     art.frame = artBox(b.size)
     density.frame = CGRect(origin: CGPoint(x: -art.frame.minX, y: -art.frame.minY), size: b.size)
     wash.frame = b
     trim.frame = b
     if illustrated(modeShown) {
+      if modeShown == .webpage {
+        // A wide portrait can sit underneath text in the narrow chat.
+        // Fade into the native background before the edge of the mask.
+        let levels: [CGFloat] =
+          clip == "Day"
+          ? [0.04, 0.05, 0.10, 0.15, 0.22, 0.30, 0]
+          : [0.04, 0.06, 0.10, 0.14, 0.20, 0.25, 0]
+        density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
+        density.locations = [0, 0.27, 0.48, 0.66, 0.80, 0.92, 1]
+        return
+      }
       if modeShown == .start {
         // A blank workspace has room for art, but keep the tab strip,
         // center controls and left chat at lower density.
@@ -180,25 +202,26 @@ final class Wallpaper {
     trim.endPoint = CGPoint(x: 0, y: 1)
     wash.locations = [0, 0.18, 0.42, 0.73, 1]
   }
-  func show(_ w: Target, _ name: String, _ mode: Pane = .standard) {
-    guard mode != .webpage else { return hide() }
+  func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil) {
+    if mode == .webpage && (style != .illustration || split == nil) { return hide() }
     guard
       !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     else { return hide() }
     resume()
-    paint(w, name, mode)
+    paint(w, name, mode, mode == .webpage ? split : nil)
   }
-  private func paint(_ w: Target, _ name: String, _ mode: Pane) {
+  private func paint(_ w: Target, _ name: String, _ mode: Pane, _ split: WebSplit?) {
     let gentle = mode == .start
     if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode
-      && appliedStyle == style
+      && appliedStyle == style && split == webSplit
     {
       return
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
+    webSplit = split
     let changed = clip != name || modeShown != mode || appliedStyle != style
     if changed {
       let day = name == "Day"
@@ -231,11 +254,13 @@ final class Wallpaper {
         ? NSColor(srgbRed: 0.25, green: 0.365, blue: 0.612, alpha: 1)
         : NSColor(srgbRed: 0.18, green: 0.38, blue: 0.78, alpha: 1)
       let tints: [CGFloat] =
-        mode == .reading
-        ? [0.069, 0.039, 0.016, 0.012, 0.014]
-        : day
-          ? (gentle ? [0.061, 0.038, 0.014, 0.021, 0.026] : [0.104, 0.068, 0.035, 0.044, 0.051])
-          : [0.097, 0.064, 0.024, 0.036, 0.052]
+        mode == .webpage
+        ? [0, 0, 0, 0, 0]
+        : mode == .reading
+          ? [0.069, 0.039, 0.016, 0.012, 0.014]
+          : day
+            ? (gentle ? [0.061, 0.038, 0.014, 0.021, 0.026] : [0.104, 0.068, 0.035, 0.044, 0.051])
+            : [0.097, 0.064, 0.024, 0.036, 0.052]
       wash.colors = tints.map { hue.withAlphaComponent($0).cgColor }
       if !vivid {
         let alphas: [CGFloat] =

@@ -37,11 +37,19 @@ final class StyleMenu: NSObject {
     update()
   }
   private var context: Pane = .standard
-  func showContext(_ mode: Pane) {
-    guard context != mode else { return }
+  private var canSplit = false
+  func showContext(_ mode: Pane, canSplit: Bool = false) {
+    guard context != mode || self.canSplit != canSplit else { return }
     context = mode
+    self.canSplit = canSplit
+    updateTitle()
+  }
+  private func updateTitle() {
+    let mode = context
     switch mode {
-    case .webpage: menu.items[0].title = "网页已隐藏壁纸 · 选择会保留"
+    case .webpage:
+      menu.items[0].title =
+        !canSplit ? "网页 · 已隐藏壁纸" : (selection == .illustration ? "网页原色 · 左侧显示插画" : "网页原色 · 左侧纯色")
     case .reading: menu.items[0].title = "文档 · 壁纸自动减淡"
     case .start: menu.items[0].title = "鲸鱼娘 · 新标签页"
     case .standard: menu.items[0].title = "鲸鱼娘 · 壁纸"
@@ -65,6 +73,7 @@ final class StyleMenu: NSObject {
     }
   }
   private func update() {
+    updateTitle()
     for item in menu.items {
       item.state = (item.representedObject as? String) == selection.rawValue ? .on : .off
     }

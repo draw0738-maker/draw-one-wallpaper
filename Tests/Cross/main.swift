@@ -78,6 +78,19 @@ DispatchQueue.main.async {
     art.show(t, "Day", .reading)
     syncWindows()
     let cover = other.ask("front")
+    // Wait for WindowServer to publish the child's order before testing
+    // the production occlusion check. The rendering code never waits.
+    let deadline = uptimeNow() + 0.5
+    while uptimeNow() < deadline {
+      let order = Target.onScreen().compactMap {
+        ($0[kCGWindowNumber as String] as? NSNumber)?.intValue
+      }
+      if let front = order.firstIndex(of: cover), let back = order.firstIndex(of: id), front < back
+      {
+        break
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
     check(Target.foreground(pid) == nil, "occlusion by other app")
     check(art.parkChecked(t, rows: Target.onScreen(), height: h), "parking host")
     let rows = Target.onScreen()

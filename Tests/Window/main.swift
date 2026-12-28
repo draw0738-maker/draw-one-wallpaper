@@ -31,13 +31,39 @@ for _ in 0..<20 {
     sql(
       "UPDATE settings SET value=json_set(value,'$.topology.right.activeTabId','\(tab)') WHERE scope='atom'"
     )
-    require(PaneReader.read(fixtureDB) == want, "tab classification")
+    require(PaneReader.read(fixtureDB)?.mode == want, "tab classification")
   }
 }
 sql(
   "UPDATE settings SET value=json_set(value,'$.topology.right.open',0,'$.topology.right.activeTabId','w') WHERE scope='atom'"
 )
-require(PaneReader.read(fixtureDB) == Pane.standard, "closed browser")
+require(PaneReader.read(fixtureDB)?.mode == Pane.standard, "closed browser")
+sql(
+  "UPDATE settings SET value=json_set(value,'$.topology.right.open',1,'$.topology.layoutMode','split','$.topology.rightPanelFullWidth',0) WHERE scope='atom'"
+)
+require(PaneReader.read(fixtureDB)?.split == nil, "no saved width")
+sql(
+  "INSERT INTO settings VALUES('electron-owner-atoms:signed-out','app-shell:right-panel-width:v3','0.5')"
+)
+require(PaneReader.read(fixtureDB)?.split?.ratio == 0.5, "normalized split")
+for bad in ["-0.1", "1.2", "true", "null", "invalid", "1e999"] {
+  sql("UPDATE settings SET value='\(bad)' WHERE key='app-shell:right-panel-width:v3'")
+  require(
+    PaneReader.read(fixtureDB)?.mode == .webpage && PaneReader.read(fixtureDB)?.split == nil,
+    "invalid ratio")
+}
+sql("UPDATE settings SET value='0.4' WHERE key='app-shell:right-panel-width:v3'")
+for change in [
+  "'$.topology.layoutMode','full'", "'$.topology.rightPanelFullWidth',1",
+  "'$.topology.selectedSurface','content'",
+] {
+  sql("SAVEPOINT layout")
+  sql("UPDATE settings SET value=json_set(value,\(change)) WHERE scope='atom'")
+  require(PaneReader.read(fixtureDB)?.split == nil, "full or reversed layout")
+  sql("ROLLBACK TO layout")
+  sql("RELEASE layout")
+}
+require(PaneReader.read(fixtureDB)?.split?.ratio == 0.4, "restore split")
 sqlite3_close(fixtureDB)
 note("PASS 140 web/start/reading/standard changes and closed browser")
 let tracker = Tracker()
@@ -62,6 +88,79 @@ for s in screens {
 note("PASS 3 displays x 4 shapes, right aligned art")
 let art = Wallpaper()
 art.panel.alphaValue = 0.01
+// Render our own layer tree only. Every pixel in the simulated web view
+// must be transparent, including any blue tint behind the illustration.
+func checkSplitPixels(_ target: Target, _ layout: WebSplit) {
+  let width = Int(target.rect.width)
+  let height = Int(target.rect.height)
+  let ctx = CGContext(
+    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  CATransaction.flush()
+  art.panel.contentView!.layer!.render(in: ctx)
+  let edge = Int(layout.width(in: target.rect.width))
+  let pixels = ctx.data!.assumingMemoryBound(to: UInt8.self)
+  var marked = 0
+  for y in 0..<height {
+    for x in 0..<width where pixels[(y * width + x) * 4 + 3] != 0 {
+      require(x < edge, "web pixels changed")
+      marked += 1
+    }
+  }
+  require(edge == 0 ? marked == 0 : marked > 1000, "chat artwork")
+}
+
+func splitTests(_ menu: StyleMenu, _ name: String) {
+  let wide = Target(number: 1, rect: CGRect(x: 30, y: 30, width: 1440, height: 810))
+  let half = WebSplit(0.5)!
+  menu.showContext(.webpage, canSplit: true)
+  menu.onChange = { pick in
+    art.style = pick
+    art.show(wide, name, .webpage, split: half)
+  }
+  art.show(wide, name, .webpage, split: half)
+  require(!art.visible && menu.menu.items[0].title.contains("纯色"), "web reading plain")
+  menu.menu.performActionForItem(at: 2)
+  require(art.visible && menu.menu.items[0].title.contains("插画"), "web chat switch")
+  let id = art.panel.windowNumber
+  let hides = art.hideCount
+  let decodes = art.decodes
+  for width in [700, 960, 1440, 2280] {
+    let t = Target(number: 1, rect: CGRect(x: 0, y: 0, width: width, height: 810))
+    for ratio in [0.0, 0.3, 0.5, 0.8, 1.0] {
+      let split = WebSplit(ratio)!
+      art.show(t, name, .webpage, split: split)
+      for sidebar: CGFloat in [0, 240, 320, 520] {
+        for minimum: CGFloat in [320, 352] {
+          let span = max(0, CGFloat(width) - sidebar - 320 - minimum)
+          let divider = CGFloat(width) - (320 + CGFloat(ratio) * span)
+          require(split.width(in: CGFloat(width)) <= divider, "conservative boundary")
+        }
+      }
+      checkSplitPixels(t, split)
+    }
+  }
+  var drag = DividerGuard()
+  for x in stride(from: 800, through: 400, by: -8) {
+    let split = drag.constrain(half, width: 1440, pointerX: CGFloat(x), now: 1)
+    art.show(wide, name, .webpage, split: split)
+    require(art.trim.frame.maxX <= CGFloat(x) - 48, "divider drag")
+  }
+  let held = drag.constrain(half, width: 1440, pointerX: nil, now: 1.15)
+  require(held.width(in: 1440) < 400, "hold until persisted")
+  let settled = drag.constrain(half, width: 1440, pointerX: nil, now: 2)
+  require(settled == half, "released divider")
+  art.show(wide, name, .webpage, split: half)
+  require(
+    art.hideCount == hides && art.decodes == decodes && art.panel.windowNumber == id,
+    "web reuses panel")
+  art.show(wide, name, .standard)
+  require(art.trim.frame.size == wide.rect.size, "restore full clip after webpage")
+  art.show(wide, name, .webpage, split: half)
+  menu.menu.performActionForItem(at: 1)
+  require(!art.visible, "remove in reading mode")
+  note("PASS split web mask, 20 pixel checks, drag, switch and restore " + name)
+}
 func styleTests() throws {
   let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -144,6 +243,7 @@ func styleTests() throws {
       "PASS 40 menu changes, saved style, resize, reading, start, webpage, no hides or re-decodes "
         + name)
   }
+  for palette in ["Day", "Night"] { splitTests(menu, palette) }
   try Data("bad".utf8).write(to: dir.appendingPathComponent("appearance-style"))
   require(StyleMenu(directory: dir).selection == .reading, "invalid style fallback")
   note("PASS invalid preference fallback")
