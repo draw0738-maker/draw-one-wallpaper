@@ -16,6 +16,7 @@ enum WallpaperStyle: String, CaseIterable {
 
 final class StyleMenu: NSObject {
   let menu = NSMenu(title: "Whale Ink")
+  private let footnote = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   private var status: NSStatusItem?
   private let file: URL
   private(set) var selection: WallpaperStyle
@@ -26,7 +27,6 @@ final class StyleMenu: NSObject {
     selection = .load(from: file)
     super.init()
     menu.autoenablesItems = false
-    menu.addItem(withTitle: "鲸鱼娘 · 壁纸", action: nil, keyEquivalent: "").isEnabled = false
     for style in WallpaperStyle.allCases {
       let item = menu.addItem(
         withTitle: style.title, action: #selector(choose(_:)), keyEquivalent: "")
@@ -34,6 +34,10 @@ final class StyleMenu: NSObject {
       item.target = self
       item.toolTip = style == .reading ? "淡化壁纸，方便阅读文字" : "加强右侧原画，正文区保留淡化"
     }
+    menu.addItem(.separator())
+    footnote.isEnabled = false
+    footnote.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: "当前状态")
+    menu.addItem(footnote)
     update()
   }
   private var context: Pane = .standard
@@ -42,17 +46,16 @@ final class StyleMenu: NSObject {
     guard context != mode || self.canSplit != canSplit else { return }
     context = mode
     self.canSplit = canSplit
-    updateTitle()
+    updateFootnote()
   }
-  private func updateTitle() {
-    let mode = context
-    switch mode {
+  private func updateFootnote() {
+    switch context {
     case .webpage:
-      menu.items[0].title =
+      footnote.title =
         !canSplit ? "网页 · 已隐藏壁纸" : (selection == .illustration ? "网页原色 · 左侧显示插画" : "网页原色 · 左侧纯色")
-    case .reading: menu.items[0].title = "文档 · 壁纸自动减淡"
-    case .start: menu.items[0].title = "鲸鱼娘 · 新标签页"
-    case .standard: menu.items[0].title = "鲸鱼娘 · 壁纸"
+    case .reading: footnote.title = "文档 · 壁纸自动减淡"
+    case .start: footnote.title = "新标签页 · 壁纸已开启"
+    case .standard: footnote.title = "聊天 · 壁纸已开启"
     }
   }
   func display(_ enabled: Bool) {
@@ -73,8 +76,8 @@ final class StyleMenu: NSObject {
     }
   }
   private func update() {
-    updateTitle()
-    for item in menu.items {
+    updateFootnote()
+    for item in menu.items where item.action != nil {
       item.state = (item.representedObject as? String) == selection.rawValue ? .on : .off
     }
     status?.button?.toolTip = "鲸鱼娘 · " + selection.title

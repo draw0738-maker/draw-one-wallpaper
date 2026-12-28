@@ -119,9 +119,9 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
     art.show(wide, name, .webpage, split: half)
   }
   art.show(wide, name, .webpage, split: half)
-  require(!art.visible && menu.menu.items[0].title.contains("纯色"), "web reading plain")
-  menu.menu.performActionForItem(at: 2)
-  require(art.visible && menu.menu.items[0].title.contains("插画"), "web chat switch")
+  require(!art.visible && menu.menu.items[3].title.contains("纯色"), "web reading plain")
+  menu.menu.performActionForItem(at: 1)
+  require(art.visible && menu.menu.items[3].title.contains("插画"), "web chat switch")
   let id = art.panel.windowNumber
   let hides = art.hideCount
   let decodes = art.decodes
@@ -157,7 +157,7 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
   art.show(wide, name, .standard)
   require(art.trim.frame.size == wide.rect.size, "restore full clip after webpage")
   art.show(wide, name, .webpage, split: half)
-  menu.menu.performActionForItem(at: 1)
+  menu.menu.performActionForItem(at: 0)
   require(!art.visible, "remove in reading mode")
   note("PASS split web mask, 20 pixel checks, drag, switch and restore " + name)
 }
@@ -166,7 +166,21 @@ func styleTests() throws {
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
   defer { try? FileManager.default.removeItem(at: dir) }
   let menu = StyleMenu(directory: dir)
-  require(menu.selection == .reading && menu.menu.items[1].state == .on, "reading default")
+  require(menu.selection == .reading && menu.menu.items[0].state == .on, "reading default")
+  let items = menu.menu.items
+  require(items.count == 4 && items[2].isSeparatorItem, "two choices above separator")
+  require(items.prefix(2).allSatisfy { $0.isEnabled && $0.action != nil }, "selectable styles")
+  require(
+    !items[3].isEnabled && items[3].action == nil && items[3].image != nil, "informational footer")
+  for (mode, hint) in [(Pane.webpage, "隐藏"), (.reading, "减淡"), (.start, "新标签页"), (.standard, "聊天")]
+  {
+    menu.showContext(mode)
+    require(items[3].title.contains(hint) && items[3].state == .off, "context footer")
+    require(
+      items[0].title == WallpaperStyle.reading.title
+        && items[1].title == WallpaperStyle.illustration.title, "stable item labels")
+  }
+  note("PASS menu order, separator, info footer and context")
   let target = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 1440, height: 810))
   var name = "Day"
   menu.onChange = { style in
@@ -184,22 +198,22 @@ func styleTests() throws {
       let previousHides = art.hideCount
       let frame = art.panel.frame
       for _ in 0..<5 {
-        menu.menu.performActionForItem(at: 2)
+        menu.menu.performActionForItem(at: 1)
         switch pane {
         case .start:
           require(
-            peak() > initial + 0.25 && menu.menu.items[0].title.contains("新标签页"),
+            peak() > initial + 0.25 && menu.menu.items[3].title.contains("新标签页"),
             "new tab immediate")
         case .reading:
           require(
             peak() > initial + 0.04 && peak() <= (day ? 0.111 : 0.141), "document changes gently")
         case .webpage:
           require(
-            !art.visible && !art.panel.isVisible && menu.menu.items[0].title.contains("隐藏"),
+            !art.visible && !art.panel.isVisible && menu.menu.items[3].title.contains("隐藏"),
             "web preference only")
         case .standard: require(peak() > initial + 0.25, "chat immediate")
         }
-        menu.menu.performActionForItem(at: 1)
+        menu.menu.performActionForItem(at: 0)
         require(
           peak() == initial && art.panel.frame == frame && art.hideCount == previousHides,
           "same-tab restore")
@@ -211,8 +225,8 @@ func styleTests() throws {
     let decodes = art.decodes
     let panelID = art.panel.windowNumber
     for i in 0..<20 {
-      menu.menu.performActionForItem(at: 2)
-      require(menu.menu.items[2].state == .on && menu.menu.items[1].state == .off, "menu check")
+      menu.menu.performActionForItem(at: 1)
+      require(menu.menu.items[1].state == .on && menu.menu.items[0].state == .off, "menu check")
       require(StyleMenu(directory: dir).selection == .illustration, "restore selection")
       require(peak() > (day ? 0.9 : 0.55) && art.panel.ignoresMouseEvents, "illustration contrast")
       let margin = art.density.locations![4].doubleValue
@@ -227,17 +241,17 @@ func styleTests() throws {
       require(peak() > 0.5, "illustrated new tab")
       art.show(target, name)
       require(peak() > 0.55, "illustration restored")
-      menu.menu.performActionForItem(at: 1)
+      menu.menu.performActionForItem(at: 0)
       require(peak() <= 0.301 && original === art.art.contents as AnyObject, "reading restored")
       require(
         art.panel.windowNumber == panelID && art.hideCount == hides && art.decodes == decodes
           && art.visible, "reuse on switch")
       if i == 0 { require(StyleMenu(directory: dir).selection == .reading, "saved reading") }
     }
-    menu.menu.performActionForItem(at: 2)
+    menu.menu.performActionForItem(at: 1)
     art.show(target, name, .webpage)
     require(!art.visible && !art.panel.isVisible, "illustration website clear")
-    menu.menu.performActionForItem(at: 1)
+    menu.menu.performActionForItem(at: 0)
     art.hide()
     note(
       "PASS 40 menu changes, saved style, resize, reading, start, webpage, no hides or re-decodes "
