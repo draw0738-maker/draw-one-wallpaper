@@ -90,21 +90,26 @@ enum Pane: Int {
   case reading = 3
 }
 
-// Only a divider drag confirms whether the stored sidebar width is in use.
-// Without confirmation reserve the sidebar, but use the smaller right edge.
+// A validated stored sidebar width gives the initial split its left origin.
+// Explicit sidebar toggles and measured divider drags take precedence.
 struct WebSplit: Equatable {
   let ratio: CGFloat
   var inset: CGFloat = 0
+  var clearance: CGFloat = 48
   var sidebar: CGFloat = 0
   init?(_ fraction: Double) {
     guard fraction.isFinite, (0...1).contains(fraction) else { return nil }
     ratio = CGFloat(fraction)
   }
+  mutating func useSavedSidebar(_ width: CGFloat) {
+    sidebar = width
+    clearance = 8
+  }
   func divider(_ w: CGFloat, _ left: CGFloat) -> CGFloat {
     w - 320 - ratio * max(0, w - left - 640)
   }
   func width(in window: CGFloat) -> CGFloat {
-    let edge = floor(divider(window, sidebar) - 48)
+    let edge = floor(divider(window, sidebar) - clearance)
     return window >= 720 && edge >= sidebar + 120 ? edge : 0
   }
 }
@@ -115,7 +120,7 @@ struct WebSplit: Equatable {
 struct DividerGuard {
   private var anchor: CGPoint?
   private var candidate: CGFloat = 0
-  private var side: CGFloat?
+  private(set) var side: CGFloat?
   private var pending: WebSplit?
   private var dragging = false
   private var offset: CGFloat = 0
@@ -141,9 +146,13 @@ struct DividerGuard {
     down: Bool, pointer p: CGPoint?, cursor: PointerRole = .unknown
   ) -> WebSplit? {
     guard !collapsed || dragging else { return nil }
+    // Pending ratios (including a fold/restore) use the same coordinate
+    // system as the saved split, even before the first divider gesture.
+    let initialLeft = w >= saved.sidebar + 2 * Self.minimum ? saved.sidebar : 0
+    let left = side ?? initialLeft
     // Accept persistence only when it agrees with the observed release.
     if !dragging, let held = pending,
-      abs(held.divider(w, side ?? 0) - saved.divider(w, side ?? 0)) < 8
+      abs(held.divider(w, left) - saved.divider(w, left)) < 8
     {
       pending = nil
     }
@@ -193,8 +202,11 @@ struct DividerGuard {
       }
     }
     var result = pending ?? saved
-    result.sidebar = side ?? 0
-    result.inset = min(side ?? sidebar, max(0, result.width(in: w) - 120))
+    result.sidebar = side ?? initialLeft
+    // Keep the conservative margin for missing widths and folded layouts.
+    result.clearance = initialLeft > 0 && result.sidebar > 0 ? saved.clearance : 48
+    result.inset = min(
+      side ?? (initialLeft > 0 ? initialLeft : sidebar), max(0, result.width(in: w) - 120))
     return result.width(in: w) > 0 ? result : nil
   }
 }
@@ -204,6 +216,10 @@ struct PaneGuard {
   private var pressed = false
   private var last: Pane?
   private var lastSidebar: CGFloat?
+  // Sidebar visibility belongs to the window, not to a thread or tab.
+  private var sidebarHidden = false
+  private var titlePress: (point: CGPoint, origin: CGPoint, moved: Bool, toggle: Bool)?
+  private static let sidebarButton = CGRect(x: 90, y: 10, width: 30, height: 24)
   private var protectUntil = 0.0
   private var navigationHeld = false
   private var restoring = false
@@ -212,12 +228,13 @@ struct PaneGuard {
 
   mutating func cancelPress() {
     pressed = false
+    titlePress = nil
     navigationHeld = false
     divider.release()
   }
   mutating func resolve(
     _ mode: Pane, split: WebSplit?, width: CGFloat, sidebar: CGFloat,
-    pointer: CGPoint?, now: Double, cursor: PointerRole = .unknown
+    pointer: CGPoint?, now: Double, cursor: PointerRole = .unknown, windowOrigin: CGPoint = .zero
   ) -> (waiting: Bool, split: WebSplit?) {
     let down = pointer != nil && !pressed
     pressed = pointer != nil
@@ -229,15 +246,40 @@ struct PaneGuard {
       closedAtRight = false
       reopeningUntil = nil
     }
-    if sidebar != lastSidebar && !divider.collapsed { divider = DividerGuard() }
+    if sidebar != lastSidebar {
+      sidebarHidden = false
+      if !divider.collapsed { divider = DividerGuard() }
+    }
     lastSidebar = sidebar
-    if down, let p = pointer, p.x >= 0, p.x < width, p.y >= 0,
+    // A title-bar press may move the whole window. Defer navigation until
+    // release (or a page change), so a move keeps the measured divider.
+    var navigation = down ? pointer : nil
+    if down, let p = pointer, p.y >= 0 && p.y <= 44 {
+      titlePress = (p, windowOrigin, false, Self.sidebarButton.contains(p))
+      navigation = nil
+    }
+    if var start = titlePress {
+      if windowOrigin != start.origin { start.moved = true }
+      if let p = pointer, abs(p.x - start.point.x) > 5 || abs(p.y - start.point.y) > 5 {
+        start.toggle = false
+      }
+      if !pressed || last != mode {
+        if !start.moved {
+          navigation = start.point
+          if !pressed && start.toggle { sidebarHidden.toggle() }
+        }
+        titlePress = nil
+      } else {
+        titlePress = start
+      }
+    }
+    if let p = navigation, p.x >= 0, p.x < width, p.y >= 0,
       p.x < sidebar || p.y <= 44
     {
       // Keep the last right-edge fold across a host resize. Consume it
       // on a toolbar reopen, or discard it on unrelated navigation.
       reopeningUntil = nil
-      if closedAtRight, mode == .standard,
+      if closedAtRight, mode == .standard || last == .standard,
         p.y <= 44 && width - p.x <= 48
       {
         reopeningUntil = now + 2
@@ -268,14 +310,17 @@ struct PaneGuard {
       restoring = false
     }
     if mode != .webpage { divider = DividerGuard() }
-    guard mode == .webpage, let layout = split else {
+    guard mode == .webpage, var layout = split else {
       return (false, nil)
     }
     if let until = reopeningUntil, now <= until { divider.reopenRight() }
     reopeningUntil = nil
     closedAtRight = false
-    let clipped = divider.resolve(
+    if sidebarHidden { layout.sidebar = 0 }
+    var clipped = divider.resolve(
       layout, width: width, sidebar: sidebar, down: down, pointer: pointer, cursor: cursor)
+    if let measured = divider.side { sidebarHidden = measured == 0 }
+    if sidebarHidden { clipped?.inset = 0 }
     return (false, clipped)
   }
 }
@@ -324,10 +369,13 @@ final class PaneReader {
     defer { sqlite3_finalize(stmt) }
     guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
     guard let mode = Pane(rawValue: Int(sqlite3_column_int(stmt, 0))) else { return nil }
-    let ratio =
+    var ratio =
       sqlite3_column_type(stmt, 1) == SQLITE_NULL ? nil : WebSplit(sqlite3_column_double(stmt, 1))
     let width = sqlite3_column_double(stmt, 2)
-    return (mode, ratio, (180...620).contains(width) ? CGFloat(width) : 280)
+    // A default menu width is not evidence for moving the web mask.
+    guard (180...620).contains(width) else { return (mode, ratio, 280) }
+    ratio?.useSavedSidebar(CGFloat(width))
+    return (mode, ratio, CGFloat(width))
   }
   let file: URL
   private var stamp: [Date?]?

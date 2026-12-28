@@ -21,6 +21,11 @@ func artBox(_ size: CGSize) -> CGRect {
     height: width * 9 / 16)
 }
 final class Paper: NSPanel {
+  // The host already has a screen-constrained frame. A second adjustment
+  // can shift only our layer when the window straddles two displays.
+  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+    frameRect
+  }
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
 }

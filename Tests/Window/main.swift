@@ -68,6 +68,13 @@ sql("INSERT INTO settings VALUES('electron-owner-atoms:signed-out','sidebar-widt
 require(PaneReader.read(fixtureDB)?.sidebar == 294, "sidebar preference")
 sql("UPDATE settings SET value='-999' WHERE key='sidebar-width'")
 require(PaneReader.read(fixtureDB)?.sidebar == 280, "invalid sidebar preference")
+require(PaneReader.read(fixtureDB)?.split?.sidebar == 0, "invalid width cannot enlarge web mask")
+sql("UPDATE settings SET value='240' WHERE key='sidebar-width'")
+sql("UPDATE settings SET value='0.979' WHERE key='app-shell:right-panel-width:v3'")
+let narrowLayout = PaneReader.read(fixtureDB)!
+require(
+  narrowLayout.split?.sidebar == 240 && narrowLayout.sidebar == 240, "sidebar reaches initial split"
+)
 sqlite3_close(fixtureDB)
 note("PASS 140 web/start/reading/standard changes and closed browser")
 let tracker = Tracker()
@@ -360,6 +367,173 @@ func continuousArtworkTests(_ name: String) {
   note("PASS continuous artwork across sidebar and chat " + name)
 }
 
+// Exercise the production path from saved layout through the first paint.
+// A check against split.width alone cannot catch a wrong sidebar origin.
+func sidebarAlignmentTests(_ name: String) {
+  let wide: CGFloat = 2264
+  let target = Target(number: 1, rect: CGRect(x: 0, y: 0, width: wide, height: 1236))
+  var state = PaneGuard()
+  @discardableResult
+  func step(
+    _ now: Double, _ x: CGFloat? = nil, _ y: CGFloat = 380, role: PointerRole = .ordinary,
+    mode: Pane = .webpage
+  ) -> WebSplit? {
+    let result = state.resolve(
+      mode, split: mode == .webpage ? narrowLayout.split : nil, width: wide,
+      sidebar: narrowLayout.sidebar, pointer: x.map { CGPoint(x: $0, y: y) }, now: now, cursor: role
+    )
+    if result.waiting { art.suspend() } else { art.show(target, name, mode, split: result.split) }
+    return result.split
+  }
+  func verify(_ now: Double, expanded: Bool) {
+    let split = step(now)!
+    // Independent reference geometry for 240 / 349 / 1675 pt panes.
+    let separator: CGFloat = expanded ? 589 : 354
+    let eye = art.art.frame.minX + art.art.frame.width * 0.954
+    require(art.visible && art.trim.opacity == 1, "split visible after navigation")
+    require(
+      art.art.frame.maxX == separator - (expanded ? 8 : 48)
+        && art.art.frame.size == artBox(target.rect.size).size,
+      "correct origin with full-size art")
+    require(eye > (expanded ? 240 : 0) && eye < separator, "eye inside actual chat")
+    require(art.trim.frame.maxX < separator, "no web overlap")
+    checkSplitPixels(target, split)
+  }
+  verify(0, expanded: true)
+  step(1, 130)
+  step(1.1)
+  verify(2, expanded: true)
+  step(3, 800, 22)
+  step(3.1)
+  verify(4, expanded: true)
+  step(5, 104, 22)
+  step(5.1)
+  verify(6, expanded: false)
+  step(7, 820, 22)
+  step(7.1)
+  verify(8, expanded: false)
+  step(9, 104, 22)
+  step(9.1)
+  verify(10, expanded: true)
+  step(11, 104, 22)
+  step(11.1, 170, 28)
+  step(11.2)
+  verify(12, expanded: true)
+  step(13, 104, 22)
+  state.cancelPress()
+  verify(14, expanded: true)
+  step(15, 354, 380, role: .resize)
+  step(15.1, 470, 380, role: .resize)
+  step(15.2)
+  step(16, 790, 22)
+  step(16.1)
+  verify(17, expanded: false)
+  step(18, 589, 380, role: .resize)
+  step(18.1, 700, 380, role: .resize)
+  step(18.2)
+  step(19, 110)
+  step(19.1)
+  verify(20, expanded: true)
+  step(21, mode: .standard)
+  step(22, mode: .standard)
+  verify(23, expanded: true)
+  art.webWallpaper = true
+  require(art.trim.frame.width == wide, "web switch covers full window")
+  art.webWallpaper = false
+  verify(24, expanded: true)
+  var count = 0
+  for sidebar: CGFloat in [180, 240, 293.875, 360, 520, 620] {
+    for w: CGFloat in [1280, 1440, 1889, 2264, 2800] {
+      for r: CGFloat in [0, 0.2, 0.5, 0.8, 0.979, 1] {
+        var stored = WebSplit(Double(r))!
+        stored.useSavedSidebar(sidebar)
+        var fresh = PaneGuard()
+        let rendered = fresh.resolve(
+          .webpage, split: stored, width: w, sidebar: sidebar, pointer: nil, now: 0
+        ).split!
+        let divider = sidebar + 320 + (1 - r) * (w - sidebar - 640)
+        let actual = rendered.width(in: w)
+        require(
+          actual <= divider && abs(divider - actual - 8) < 1.001 && rendered.inset == sidebar,
+          "first paint must include sidebar")
+        count += 1
+      }
+    }
+  }
+  note(
+    "PASS sidebar alignment, first paint, navigation, hide/show, regrab and web toggle, cases=\(count) "
+      + name)
+}
+
+// Compare independent divider coordinates with the displayed layer after
+// moving the host, switching tasks and returning with another saved split.
+func windowMoveTests(_ name: String) {
+  var state = PaneGuard()
+  var origin = CGPoint(x: 90, y: 40)
+  let wide: CGFloat = 2303
+  var saved = WebSplit(0.7130574472759227)!
+  saved.useSavedSidebar(240)
+  let title = CGPoint(x: 460, y: 22)
+  let task = CGPoint(x: 122, y: 400)
+  var time = 0.0
+  @discardableResult
+  func draw(
+    _ p: CGPoint? = nil, _ divider: CGFloat? = nil, _ role: PointerRole = .ordinary,
+    _ mode: Pane = .webpage
+  ) -> WebSplit? {
+    time += 0.02
+    let reply = state.resolve(
+      mode, split: mode == .webpage ? saved : nil, width: wide, sidebar: 240, pointer: p, now: time,
+      cursor: role, windowOrigin: origin)
+    let t = Target(number: 1, rect: CGRect(origin: origin, size: CGSize(width: wide, height: 1355)))
+    if reply.waiting { art.suspend() } else { art.show(t, name, mode, split: reply.split) }
+    if let expected = divider {
+      require(
+        !reply.waiting && art.visible && art.trim.opacity == 1, "moving window never suppresses art"
+      )
+      require(
+        art.panel.frame == t.rect && art.art.frame.size == artBox(t.rect.size).size,
+        "host and artwork must follow together")
+      let gap = expected - art.trim.frame.maxX
+      require(gap >= 7.99 && gap < 9.01, "right margin after moving and returning")
+    }
+    return reply.split
+  }
+  draw(nil, 968)
+  draw(CGPoint(x: 968, y: 400), 968, .resize)
+  draw(CGPoint(x: 1100, y: 400), 1100, .resize)
+  draw(nil, 1100)
+  // Keep the unsaved ratio when the pointer drags the whole title bar.
+  for i in 0..<20 {
+    draw(title, 1100)
+    origin.x = [110, 1540, 1350, -170, 90][i % 5]
+    origin.y = [50, 24, 90, -100, 40][i % 5]
+    draw(title, 1100)
+    draw(nil, 1100)
+  }
+  for i in 0..<20 {
+    draw(task)
+    draw(nil, nil, .ordinary, .standard)
+    time += 1
+    draw(nil, nil, .ordinary, .standard)
+    draw(task, nil, .ordinary, .standard)
+    saved = WebSplit(i % 2 == 0 ? 0.979 : 0.7130574472759227)!
+    saved.useSavedSidebar(240)
+    draw()
+    time += 1
+    let expected: CGFloat = i % 2 == 0 ? 589 : 968
+    let back = draw(nil, expected)!
+    draw(title, expected)
+    origin.x += i % 2 == 0 ? 7 : -7
+    draw(title, expected)
+    draw(nil, expected)
+    state.cancelPress()
+    draw(nil, expected)
+    if i > 17 { checkSplitPixels(Target(number: 1, rect: art.panel.frame), back) }
+  }
+  note("PASS window movement, 40 title drags and 20 task returns, gap 8-9 pt " + name)
+}
+
 func inputIsolationTests(_ name: String) {
   let w: CGFloat = 2138
   let left: CGFloat = 294
@@ -610,6 +784,8 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
   reversalTests(name)
   continuousArtworkTests(name)
   inputIsolationTests(name)
+  sidebarAlignmentTests(name)
+  windowMoveTests(name)
   let panoramic = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 2000, height: 600))
   art.show(panoramic, name)
   let full = art.art.frame

@@ -447,7 +447,8 @@ final class Tracker {
     func draw(_ target: Target, mode: Pane, now: Double) {
       let result = layout.resolve(
         mode, split: pane.split, width: target.rect.width,
-        sidebar: pane.sidebar, pointer: pointer, now: now, cursor: pressRole)
+        sidebar: pane.sidebar, pointer: pointer, now: now, cursor: pressRole,
+        windowOrigin: target.rect.origin)
       if result.waiting {
         wallpaper.suspend()
         return
@@ -543,7 +544,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.6 existing=\(tracker.seen.count)")
+      note("ready v6.6.7 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
