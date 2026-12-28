@@ -12,6 +12,25 @@ func check(_ result: Bool, _ msg: String) {
     exit(1)
   }
 }
+// The child can acknowledge orderFront before WindowServer publishes it.
+// Wait only for the two fixture windows, never for the wallpaper or the
+// production foreground check. Test that check against the same snapshot.
+func orderedRows(front: Int, back: Int) -> [[String: Any]] {
+  let deadline = uptimeNow() + 0.5
+  var retries = 0
+  repeat {
+    let rows = Target.onScreen()
+    let order = rows.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue }
+    if let a = order.firstIndex(of: front), let b = order.firstIndex(of: back), a < b {
+      if retries > 0 { note("Fixture order settled after \(retries) retries") }
+      return rows
+    }
+    retries += 1
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+  } while uptimeNow() < deadline
+  note("FAIL fixture window order front=\(front) back=\(back)")
+  exit(1)
+}
 func transparentWindow() {
   let w = NSWindow(
     contentRect: CGRect(x: 150, y: 130, width: 645, height: 390), styleMask: .borderless,
@@ -67,8 +86,10 @@ DispatchQueue.main.async {
   let pid = host.p.processIdentifier
   let h = CGDisplayBounds(CGMainDisplayID()).height
   var covered = 0
+  var previousCover: Int?
   for i in 0..<20 {
     let id = host.ask("front")
+    if let cover = previousCover { _ = orderedRows(front: id, back: cover) }
     guard let t = Target.foreground(pid), t.number == id else {
       note(
         "FAIL foreground iteration=\(i) id=\(id) match=\(String(describing:Target.visible(pid,id))) ownIDs=\(Target.onScreen().filter{($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value==pid}.map{($0[kCGWindowNumber as String] as? NSNumber)?.intValue ?? -1})"
@@ -78,21 +99,10 @@ DispatchQueue.main.async {
     art.show(t, "Day", .reading)
     syncWindows()
     let cover = other.ask("front")
-    // Wait for WindowServer to publish the child's order before testing
-    // the production occlusion check. The rendering code never waits.
-    let deadline = uptimeNow() + 0.5
-    while uptimeNow() < deadline {
-      let order = Target.onScreen().compactMap {
-        ($0[kCGWindowNumber as String] as? NSNumber)?.intValue
-      }
-      if let front = order.firstIndex(of: cover), let back = order.firstIndex(of: id), front < back
-      {
-        break
-      }
-      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-    }
-    check(Target.foreground(pid) == nil, "occlusion by other app")
-    check(art.parkChecked(t, rows: Target.onScreen(), height: h), "parking host")
+    previousCover = cover
+    let blocked = orderedRows(front: cover, back: id)
+    check(Target.front(pid, blocked, height: h) == nil, "occlusion by other app")
+    check(art.parkChecked(t, rows: blocked, height: h), "parking host")
     let rows = Target.onScreen()
     let ids = rows.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue }
     check(
@@ -107,7 +117,7 @@ DispatchQueue.main.async {
       // Resize the window behind another app as well as in front.
       if n == 3 { check(other.ask("front") == cover, "cover resize") }
       if n == 4 { check(host.ask("front") == id, "host resize") }
-      let order = Target.onScreen()
+      let order = n == 3 ? orderedRows(front: cover, back: id) : orderedRows(front: id, back: cover)
       guard let r = Target.find(pid, id, order, height: h) else {
         note("FAIL host lost")
         exit(1)
@@ -118,6 +128,7 @@ DispatchQueue.main.async {
         syncWindows()
         check(!art.parked, "failed to resume")
       } else {
+        check(n == 3, "unexpected occlusion")
         covered += 1
         check(art.parkChecked(r, rows: order, height: h) && art.parked, "stack during resize")
       }
@@ -125,7 +136,7 @@ DispatchQueue.main.async {
         art.visible && art.panel.frame == r.rect && art.hideCount == 0, "resize or switch flash")
     }
   }
-  check(covered >= 20 && covered < 120, "exercise both states")
+  check(covered == 20, "expected 20 obscured and 100 foreground resizes")
   note("Resizes obscured: \(covered), foreground: \(120-covered)")
   art.hide()
   host.stop()
