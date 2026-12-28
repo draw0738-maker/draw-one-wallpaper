@@ -26,7 +26,7 @@ final class StyleMenu: NSObject {
     selection = .load(from: file)
     super.init()
     menu.autoenablesItems = false
-    menu.addItem(withTitle: "鲸鱼娘 · 聊天壁纸", action: nil, keyEquivalent: "").isEnabled = false
+    menu.addItem(withTitle: "鲸鱼娘 · 壁纸", action: nil, keyEquivalent: "").isEnabled = false
     for style in WallpaperStyle.allCases {
       let item = menu.addItem(
         withTitle: style.title, action: #selector(choose(_:)), keyEquivalent: "")
@@ -35,6 +35,17 @@ final class StyleMenu: NSObject {
       item.toolTip = style == .reading ? "淡化壁纸，方便阅读文字" : "加强右侧原画，正文区保留淡化"
     }
     update()
+  }
+  private var context: Pane = .standard
+  func showContext(_ mode: Pane) {
+    guard context != mode else { return }
+    context = mode
+    switch mode {
+    case .webpage: menu.items[0].title = "网页已隐藏壁纸 · 选择会保留"
+    case .reading: menu.items[0].title = "文档 · 壁纸自动减淡"
+    case .start: menu.items[0].title = "鲸鱼娘 · 新标签页"
+    case .standard: menu.items[0].title = "鲸鱼娘 · 壁纸"
+    }
   }
   func display(_ enabled: Bool) {
     if enabled && status == nil {

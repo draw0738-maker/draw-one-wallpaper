@@ -373,6 +373,7 @@ final class Tracker {
       // Skip window enumeration and palette I/O as long as a website owns
       // the right pane. Remove the paper before checking for occlusion.
       let mode = pane.current()
+      styles.showContext(mode)
       webActive = mode == .webpage
       if webActive {
         wallpaper.hide()
@@ -447,7 +448,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.5 existing=\(tracker.seen.count)")
+      note("ready v6.5.1 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

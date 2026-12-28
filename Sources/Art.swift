@@ -35,7 +35,14 @@ final class Wallpaper {
   private(set) var modeShown = Pane.standard
   private(set) var parked = false
   private(set) var hideCount = 0
-  var style = WallpaperStyle.reading
+  var style = WallpaperStyle.reading {
+    didSet {
+      // The menu may temporarily take focus. Repaint the existing panel
+      // without raising it above another app or unhiding a web page.
+      guard style != oldValue, visible, let id = last else { return }
+      paint(Target(number: id, rect: panel.frame), clip, modeShown)
+    }
+  }
   private var appliedStyle: WallpaperStyle?
   // Only the current palette is retained. Reuse the source for the richer
   // right margin and cache each pigment plate on its first use.
@@ -60,7 +67,9 @@ final class Wallpaper {
     plates[key] = result
     return result
   }
-  private var illustrated: Bool { appliedStyle == .illustration && modeShown == .standard }
+  private func illustrated(_ mode: Pane) -> Bool {
+    style == .illustration && (mode == .standard || mode == .start)
+  }
   private let frontLevel = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1)
   // Inactive: share the normal application level, immediately above the
   // host and below the app in front of it. Do not keep a floating panel.
@@ -72,7 +81,20 @@ final class Wallpaper {
     density.frame = CGRect(origin: CGPoint(x: -art.frame.minX, y: -art.frame.minY), size: b.size)
     wash.frame = b
     trim.frame = b
-    if illustrated {
+    if illustrated(modeShown) {
+      if modeShown == .start {
+        // A blank workspace has room for art, but keep the tab strip,
+        // center controls and left chat at lower density.
+        let space = min(1, max(0, (b.width - 760) / 680))
+        let peak = clip == "Day" ? 0.43 + space * 0.35 : 0.34 + space * 0.19
+        let levels: [CGFloat] =
+          clip == "Day"
+          ? [0.067, 0.055, 0.10, 0.20, 0.32, peak, peak + 0.03]
+          : [0.10, 0.075, 0.095, 0.18, 0.25, peak, peak + 0.025]
+        density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
+        density.locations = [0, 0.26, 0.46, 0.59, 0.72, 0.91, 1]
+        return
+      }
       // Account for the sidebar and a centered chat column. Narrow windows
       // have less spare space, so keep the strong part close to the edge.
       let edge = min(0.93, 0.5 + 510 / b.width)
@@ -160,12 +182,15 @@ final class Wallpaper {
   }
   func show(_ w: Target, _ name: String, _ mode: Pane = .standard) {
     guard mode != .webpage else { return hide() }
-    let gentle = mode == .start
     guard
       !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     else { return hide() }
     resume()
+    paint(w, name, mode)
+  }
+  private func paint(_ w: Target, _ name: String, _ mode: Pane) {
+    let gentle = mode == .start
     if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode
       && appliedStyle == style
     {
@@ -177,13 +202,18 @@ final class Wallpaper {
     let changed = clip != name || modeShown != mode || appliedStyle != style
     if changed {
       let day = name == "Day"
-      let vivid = style == .illustration && mode == .standard
+      let vivid = illustrated(mode)
       guard let plate = plate(name, soft: gentle, vivid: vivid && day) else { return hide() }
       art.contents = plate
       clip = name
       modeShown = mode
       appliedStyle = style
-      if vivid {
+      if vivid && gentle {
+        trim.colors = [0.16, 0.48, 1, 1, 0.45, 0.14].map {
+          NSColor.black.withAlphaComponent($0).cgColor
+        }
+        trim.locations = [0, 0.12, 0.25, 0.87, 0.93, 1]
+      } else if vivid {
         trim.colors = [0.10, 0.20, 0.23, 1, 1, 0.21, 0.12].map {
           NSColor.black.withAlphaComponent($0).cgColor
         }
@@ -209,17 +239,21 @@ final class Wallpaper {
       wash.colors = tints.map { hue.withAlphaComponent($0).cgColor }
       if !vivid {
         let alphas: [CGFloat] =
-          mode == .reading
+          mode == .reading && style == .illustration
           ? (day
-            ? [0.055, 0.055, 0.048, 0.041, 0.043, 0.055, 0.046]
-            : [0.08, 0.07, 0.064, 0.059, 0.062, 0.075, 0.065])
-          : gentle
+            ? [0.055, 0.055, 0.056, 0.067, 0.082, 0.10, 0.11]
+            : [0.08, 0.07, 0.074, 0.084, 0.10, 0.125, 0.14])
+          : mode == .reading
             ? (day
-              ? [0.075, 0.05, 0.055, 0.095, 0.151, 0.175, 0.166]
-              : [0.11, 0.078, 0.092, 0.158, 0.246, 0.27, 0.25])
-            : day
-              ? [0.095, 0.072, 0.097, 0.114, 0.245, 0.30, 0.282]
-              : [0.11, 0.078, 0.092, 0.158, 0.243, 0.26, 0.24]
+              ? [0.055, 0.055, 0.048, 0.041, 0.043, 0.055, 0.046]
+              : [0.08, 0.07, 0.064, 0.059, 0.062, 0.075, 0.065])
+            : gentle
+              ? (day
+                ? [0.075, 0.05, 0.055, 0.095, 0.151, 0.175, 0.166]
+                : [0.11, 0.078, 0.092, 0.158, 0.246, 0.27, 0.25])
+              : day
+                ? [0.095, 0.072, 0.097, 0.114, 0.245, 0.30, 0.282]
+                : [0.11, 0.078, 0.092, 0.158, 0.243, 0.26, 0.24]
         density.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
       }
     }

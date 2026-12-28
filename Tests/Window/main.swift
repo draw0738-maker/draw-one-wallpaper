@@ -72,13 +72,41 @@ func styleTests() throws {
   var name = "Day"
   menu.onChange = { style in
     art.style = style
-    art.show(target, name)
   }
   func peak() -> CGFloat { (art.density.colors as! [CGColor]).map { $0.alpha }.max()! }
   for palette in ["Day", "Night"] {
     name = palette
     let day = name == "Day"
-    art.show(target, name)
+    // Switch while staying on the same tab, with no refresh or focus event.
+    for pane in [Pane.start, .reading, .webpage, .standard] {
+      menu.showContext(pane)
+      art.show(target, name, pane)
+      let initial = peak()
+      let previousHides = art.hideCount
+      let frame = art.panel.frame
+      for _ in 0..<5 {
+        menu.menu.performActionForItem(at: 2)
+        switch pane {
+        case .start:
+          require(
+            peak() > initial + 0.25 && menu.menu.items[0].title.contains("新标签页"),
+            "new tab immediate")
+        case .reading:
+          require(
+            peak() > initial + 0.04 && peak() <= (day ? 0.111 : 0.141), "document changes gently")
+        case .webpage:
+          require(
+            !art.visible && !art.panel.isVisible && menu.menu.items[0].title.contains("隐藏"),
+            "web preference only")
+        case .standard: require(peak() > initial + 0.25, "chat immediate")
+        }
+        menu.menu.performActionForItem(at: 1)
+        require(
+          peak() == initial && art.panel.frame == frame && art.hideCount == previousHides,
+          "same-tab restore")
+      }
+    }
+    note("PASS in-place menu switch without focus or refresh on start, reading, web, chat " + name)
     let original = art.art.contents as AnyObject
     let hides = art.hideCount
     let decodes = art.decodes
@@ -94,10 +122,10 @@ func styleTests() throws {
         peak() < 0.46 && art.density.locations![4].doubleValue > margin, "small chat protection")
       art.show(target, name, .reading)
       require(
-        peak() <= (day ? 0.0551 : 0.0801) && original === art.art.contents as AnyObject,
+        peak() <= (day ? 0.111 : 0.141) && original === art.art.contents as AnyObject,
         "document protection")
       art.show(target, name, .start)
-      require(art.density.locations?[3].doubleValue == 0.57, "soft new tab")
+      require(peak() > 0.5, "illustrated new tab")
       art.show(target, name)
       require(peak() > 0.55, "illustration restored")
       menu.menu.performActionForItem(at: 1)
@@ -281,6 +309,11 @@ func runCase() {
               (ids.firstIndex(of: other.windowNumber) ?? Int.max)
                 < (ids.firstIndex(of: firstID) ?? -1), "other window above paper")
             if iteration == 0 {
+              art.style = .illustration
+              require(
+                art.parked && art.panel.level == .normal && art.hideCount == hides,
+                "menu while parked")
+              art.style = .reading
               art.panel.order(.above, relativeTo: other.windowNumber)
               CATransaction.flush()
               app.updateWindows()
