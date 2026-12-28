@@ -1,10 +1,25 @@
-# Whale Ink · 鲸鱼娘
+# Draw · 一张壁纸
 
-给 macOS 上的 Codex 加一段 11 秒的手绘线稿开场。沿用平时的 Codex 图标，动画贴着原窗口播放，最后淡入同一幅壁纸。浅色用「晨雾」，深色用「暮蓝」。
+日夜壁纸和动态素材，按主题收录。想换桌面可以直接下载 PNG，支持视频背景的应用可以导入 MP4。每套壁纸单独打包。
 
-**[下载 v6.6.2 安装包与源码](https://github.com/draw0738-maker/codex-whale-ink/releases/tag/v6.6.2)**　·　[壁纸目录](wallpapers/README.md)　·　[安装和卸载](docs/INSTALL.md)　·　[实现与测试](docs/TECHNICAL.md)
+**[浏览壁纸目录](wallpapers/README.md)**　·　[下载鲸鱼娘素材包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.2/Draw-One-Wallpaper-Whale-Ink.zip)　·　[查看全部发布](https://github.com/draw0738-maker/draw-one-wallpaper/releases)
 
-## Codex 对话界面预览
+## 01　鲸鱼娘 · Whale Ink
+
+| 晨雾 · 浅色 | 暮蓝 · 深色 |
+| :---: | :---: |
+| [![晨雾壁纸](films/Day.png)](films/Day.png) | [![暮蓝壁纸](films/Night.png)](films/Night.png) |
+| [PNG 原图](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.2/Day.png) · [MP4 动画](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.2/Day.mp4) · [动态预览](films/Day.webp) | [PNG 原图](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.2/Night.png) · [MP4 动画](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.2/Night.mp4) · [动态预览](films/Night.webp) |
+
+解压素材包即可使用，无需安装助手。两张 PNG 原图为 1672 × 941，MP4 为 2560 × 1440、11 秒无声开场，另附动画 WebP。桌面背景可在系统设置中选择 PNG。视频与 WebP 能否播放取决于目标应用。
+
+## 可选扩展 · macOS 上的 Codex
+
+从平时的 Codex 图标启动，线稿在原窗口内逐渐显色，最后淡入壁纸。浅色用「晨雾」，深色用「暮蓝」。目前只有这款扩展提供自动开场、网页分栏避让与阅读淡化。
+
+**[下载 v6.6.2 助手与源码](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.2/Codex-Whale-Ink-v6.6.2.zip)**　·　[安装与卸载](docs/INSTALL.md)　·　[实现与测试](docs/TECHNICAL.md)
+
+### Codex 对话界面预览
 
 打开 Codex，点 Mac 屏幕顶部菜单栏的**波浪图标**，选择 **阅读版** 或 **插画版**。菜单上方两项可点击，勾号标出当前选择。分隔线下方的 ⓘ 说明当前页面的壁纸效果。助手自动记住选择，浅色和深色共用这一偏好。
 
@@ -22,31 +37,24 @@
 
 喜欢早期设计稿的构图，可以下载[日间设计图](docs/previews/Day-design.png)和[夜间设计图](docs/previews/Night-design.png)。插画版沿用画面主体，设计稿中独立的消息底卡仅作示意，普通安装保留 Codex 原生控件。
 
-## 壁纸与启动动画
-
-| 晨雾 · 浅色 | 暮蓝 · 深色 |
-| :---: | :---: |
-| [![晨雾壁纸](films/Day.png)](films/Day.png) | [![暮蓝壁纸](films/Night.png)](films/Night.png) |
-| [PNG 原图](films/Day.png) · [MP4 动画](films/Day.mp4) · [动态预览](films/Day.webp) | [PNG 原图](films/Night.png) · [MP4 动画](films/Night.mp4) · [动态预览](films/Night.webp) |
-
-## 第一次使用
+### 安装 Codex 助手
 
 只想要图片或视频，直接点上表下载即可。要随 Codex 自动播放，需要在 Mac 上安装一次助手。
 
 1. 安装 Apple 命令行工具。已有 Xcode 或 Command Line Tools 可跳过。首次安装在终端运行 `xcode-select --install`，等安装结束。
-2. 下载并解压 [v6.6.2 的 ZIP](https://github.com/draw0738-maker/codex-whale-ink/releases/download/v6.6.2/Codex-Whale-Ink-v6.6.2.zip)，检查源码后双击 `Install.command`。也可在解压目录运行 `python3 install.py install`。无需 sudo。
+2. 下载并解压 [v6.6.2 的 ZIP](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.2/Codex-Whale-Ink-v6.6.2.zip)，检查源码后双击 `Install.command`。也可在解压目录运行 `python3 install.py install`。无需 sudo。
 3. 保存工作，按 ⌘Q 完全退出 Codex，再点原图标。点击画面可以跳过动画，切回已打开的窗口不会重播。
 
 项目提供本地编译的源码包。已在 Apple 芯片的 Mac 上测试。系统若阻止运行，请先查看[安装说明](docs/INSTALL.md)。Windows 和 Linux 可以使用图片、视频和 WebP。
 
-## 窗口里的效果
+### 窗口里的效果
 
 - **开场**按 Codex 实际窗口大小播放，不自动放大或缩小。手动拖动时跟随，片尾只改变透明度。
 - **聊天和新标签页**都能在原地切换壁纸。新标签页的阅读版保留柔和效果，插画版加强右侧人物。
 - **两种效果都保护文字**。打开 Markdown、代码、文件或审阅页时降低整窗壁纸浓度。阅读版日间最高 5.5%，夜间最高 8%。插画版日间最高 11%，夜间最高 14%。
 - **浏览网页**时，阅读版保留纯色背景。插画版在分屏时将壁纸收进左侧聊天区，让右侧网页保留原色。切换对话时先收起旧图。左右拖动分隔线时插画跟随聊天区，聊天越窄，插画越淡。网页全宽、窗口过窄或无法确认分隔位置时，助手会收起壁纸。
 
-## 安装前请了解
+### 安装前请了解
 
 这是独立的社区项目，与 OpenAI 和 DreamSkin 主题库没有隶属关系。助手通过用户登录项和外部透明面板工作，不修改 Codex 应用包、签名和更新器。未来版本如调整窗口或布局格式，可能需要适配。
 

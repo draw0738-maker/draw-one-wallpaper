@@ -1,10 +1,12 @@
-# 安装与卸载
+# Draw · Codex 助手安装与卸载
+
+单独使用[壁纸素材](../wallpapers/README.md)无需安装。本页只适用于 macOS 上的 Codex 扩展。原有安装目录与服务标识保持不变。
 
 ## 环境
 
 - 需要 macOS 图形登录会话、可用的 Apple 命令行工具、Swift 编译器和 Python 3.9 或更高版本。原生安装仅用 Python 标准库。
 - 识别包标识为 `com.openai.codex` 的 Codex 桌面应用。支持在 `/Applications` 或 `~/Applications` 下名为 `Codex.app` 或 `ChatGPT.app` 的安装。仅名称相同的其他应用不会触发。
-- 请从此仓库的 [Releases](https://github.com/draw0738-maker/codex-whale-ink/releases) 下载安装包。公开版提供可检查的源码和脚本，没有公证的预编译应用。
+- 请从此仓库的 [Releases](https://github.com/draw0738-maker/draw-one-wallpaper/releases) 下载安装包。公开版提供可检查的源码和脚本，没有公证的预编译应用。
 
 ## 先检查，再安装
 

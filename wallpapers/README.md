@@ -1,4 +1,8 @@
-# 壁纸目录
+# Draw · 壁纸目录
+
+[下载「鲸鱼娘」通用素材包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.2/Draw-One-Wallpaper-Whale-Ink.zip) · [Codex 界面预览](../README.md)
+
+每套壁纸可独立使用。选择 PNG 设置桌面或应用背景，选择 MP4 导入支持视频的应用。自动开场和分栏避让需要对应应用的适配。
 
 | 套装 | 白天 | 夜间 | 动画 |
 | --- | --- | --- | --- |
@@ -7,6 +11,16 @@
 ## 发布另一套壁纸
 
 在本目录下为每套新图建立独立目录，例如 `wallpapers/ocean/`。放入 `Day.png`、`Night.png`，并在本页表格中增加链接。可以只发一张静态图。建议使用 16:9 构图，把人物或主体放在右侧，给左侧和中间的文字留出空间。请确认有公开分享素材的权限，并检查图片元数据。
+
+### 制作独立素材包
+
+在仓库根目录运行下面的命令。使用 Python 3.9 或以上版本，无第三方依赖。
+
+```bash
+python3 tools/pack.py wallpapers/ocean Draw-One-Wallpaper-Ocean.zip
+```
+
+[打包工具](../tools/pack.py)只包含目录下以 Day 或 Night 命名的 PNG、MP4、WebP 和自动生成的 SHA256SUMS.txt。至少提供一张 Day.png 或 Night.png。单张壁纸也可打包，已有同名 ZIP 时会停止。发布后把下载地址加入上方目录。
 
 只添加目录不会改变已有安装。v6.6.2 的阅读版与插画版共用 [films](../films/) 下的鲸鱼娘，尚无内置多套壁纸选择器。上传新图片不会自动生成配套开场。
 

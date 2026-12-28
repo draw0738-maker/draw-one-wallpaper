@@ -1,6 +1,6 @@
 # 项目说明与致谢
 
-Whale Ink 是独立的 macOS 社区项目。Codex、ChatGPT 和 macOS 等名称归各自权利人所有，仅用于说明兼容性。项目未获官方背书，也不分发官方客户端。
+Draw · 一张壁纸是独立的社区项目。鲸鱼娘（Whale Ink）是第一套壁纸，配有 macOS 的 Codex 扩展。Codex、ChatGPT 和 macOS 等名称归各自权利人所有，仅用于说明兼容性。项目未获官方背书，也不分发官方客户端。
 
 - 开场和窗口交接的思路参考了 [dragon-codex-boot 的 macOS 说明](https://github.com/yushua0808-cpu/dragon-codex-boot/blob/c63a203e5857e85fb3c8a9891eddb570e7a27b54/docs/MACOS.md)。
 - 壁纸与动画来自本项目的鲸鱼娘日夜素材，插画制作使用了生成式工具。动画由仓库中的渲染脚本制作。没有打包第三方演示视频或音乐。
