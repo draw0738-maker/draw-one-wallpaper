@@ -141,7 +141,7 @@ func navigationTests(_ name: String) {
   ) -> WebSplit? {
     let result = state.resolve(
       mode, split: mode == .webpage ? split : nil, width: w,
-      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: y) }, now: time)
+      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: y) }, now: time, cursor: .resize)
     if result.waiting { art.suspend() } else { art.show(target, name, mode, split: result.split) }
     if !result.waiting && result.split != nil {
       let full = artBox(target.rect.size)
@@ -246,7 +246,7 @@ func reversalTests(_ name: String) {
     tick += 0.02
     let step = guardState.resolve(
       .webpage, split: ratio ?? old, width: target.rect.width,
-      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: 440) }, now: tick)
+      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: 440) }, now: tick, cursor: .resize)
     art.show(target, name, .webpage, split: step.split)
     if let edge = expectedEdge {
       require(art.visible && abs(art.trim.frame.maxX - edge + 48) < 1.1, "split clamp or reversal")
@@ -265,7 +265,7 @@ func reversalTests(_ name: String) {
   guardState = state
   _ = guardState.resolve(
     .webpage, split: old, width: 2138, sidebar: sidebar,
-    pointer: CGPoint(x: 1818, y: 440), now: 0.01)
+    pointer: CGPoint(x: 1818, y: 440), now: 0.01, cursor: .resize)
   move(1450, 1450)
   move(1160, 1160)
   move(614, 614)
@@ -297,7 +297,7 @@ func reversalTests(_ name: String) {
   func right(_ time: Double, _ mode: Pane, _ x: CGFloat? = nil, _ y: CGFloat = 400) -> WebSplit? {
     state.resolve(
       mode, split: mode == .webpage ? old : nil, width: 2138,
-      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: y) }, now: time
+      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: y) }, now: time, cursor: .resize
     ).split
   }
   _ = right(1, .webpage, old.divider(2138, 294))
@@ -360,6 +360,202 @@ func continuousArtworkTests(_ name: String) {
   note("PASS continuous artwork across sidebar and chat " + name)
 }
 
+func inputIsolationTests(_ name: String) {
+  let w: CGFloat = 2138
+  let left: CGFloat = 294
+  let saved = WebSplit(0.66)!
+  let expanded = saved.divider(w, left)
+  let folded = saved.divider(w, 0)
+  let target = Target(number: 1, rect: CGRect(x: 0, y: 0, width: w, height: 1289))
+  let resize: NSCursor
+  if #available(macOS 15.0, *) { resize = .columnResize } else { resize = .resizeLeftRight }
+  require(PointerRole.classify(resize) == .resize, "horizontal cursor")
+  let copy = NSCursor(image: resize.image, hotSpot: resize.hotSpot)
+  require(PointerRole.classify(copy) == .resize, "copied resize cursor")
+  require(PointerRole.classify(nil) == .unknown, "unavailable cursor")
+  for cursor: NSCursor? in [
+    NSCursor.arrow, .pointingHand, .iBeam, .openHand, .closedHand, .crosshair, nil,
+  ] {
+    let role = PointerRole.classify(cursor)
+    require(role != .resize, "selection and hand cursors")
+    for x in [folded, expanded, left + 320, w - 320, 740, 1700] {
+      var state = PaneGuard()
+      func input(_ t: Double, _ point: CGFloat?, _ kind: PointerRole) -> WebSplit? {
+        state.resolve(
+          .webpage, split: saved, width: w, sidebar: left,
+          pointer: point.map { CGPoint(x: $0, y: 600) }, now: t, cursor: kind
+        ).split
+      }
+      let first = input(0, nil, role)!
+      require(input(1, x, role) == first && input(4, x, role) == first, "stationary hold")
+      // Crossing a real divider after selecting text cannot start a drag.
+      for (i, to) in [expanded, 1600, 420, 2070, 860].enumerated() {
+        require(input(5 + Double(i), to, .resize) == first, "content drag moved art")
+      }
+      require(input(10, nil, role) == first, "content release")
+      _ = input(11, expanded, .resize)
+      require(input(11.2, 1200, .resize)?.width(in: w) == 1152, "regrab after content drag")
+      _ = input(12, nil, role)
+      _ = input(13, 1200, role)
+      require(input(14, 1800, role)?.width(in: w) == 1152, "selection after calibration")
+    }
+  }
+  for delay in [1.0, 13.0, 45.0] {
+    for navigate in [false, true] {
+      var state = PaneGuard()
+      @discardableResult func step(
+        _ t: Double, _ mode: Pane, _ width: CGFloat, _ x: CGFloat? = nil, _ y: CGFloat = 500
+      ) -> WebSplit? {
+        state.resolve(
+          mode, split: mode == .webpage ? saved : nil, width: width, sidebar: left,
+          pointer: x.map { CGPoint(x: $0, y: y) }, now: t,
+          cursor: mode == .webpage ? .resize : .ordinary
+        ).split
+      }
+      step(0, .webpage, w, expanded)
+      step(0.05, .webpage, w, 2060)
+      step(0.1, .webpage, w)
+      step(0.15, .standard, w)
+      step(0.4, .standard, 979)
+      if navigate {
+        step(0.5, .standard, 979, 120)
+        step(0.6, .standard, 979)
+      }
+      step(delay, .standard, 1889)
+      step(delay + 0.15, .standard, 1889, 1864, 22)
+      step(delay + 0.2, .standard, 1889)
+      step(delay + 0.4, .webpage, 1889)
+      let restored = step(delay + 1.1, .webpage, 1889)!
+      require(
+        restored.width(in: 1889) == (navigate ? saved.width(in: 1889) : 1521),
+        "delayed reopen or unrelated navigation")
+    }
+  }
+  // Even a resize cursor over an unrelated in-page widget must not
+  // move the artwork. Vertical and abandoned gestures stay cancelled.
+  for (start, vertical) in [(CGFloat(1560), false), (expanded, true)] {
+    var other = DividerGuard()
+    _ = other.resolve(
+      saved, width: w, sidebar: left, down: true, pointer: CGPoint(x: start, y: 510),
+      cursor: .resize)
+    if vertical {
+      _ = other.resolve(
+        saved, width: w, sidebar: left, down: false, pointer: CGPoint(x: start, y: 560),
+        cursor: .resize)
+    }
+    let after = other.resolve(
+      saved, width: w, sidebar: left, down: false, pointer: CGPoint(x: 1780, y: 510),
+      cursor: .resize)
+    require(after?.width(in: w) == saved.width(in: w), "unrelated resize or vertical drag")
+  }
+  var cancel = PaneGuard()
+  _ = cancel.resolve(
+    .webpage, split: saved, width: w, sidebar: left, pointer: CGPoint(x: expanded, y: 510), now: 1,
+    cursor: .resize)
+  cancel.cancelPress()
+  let safe = cancel.resolve(
+    .webpage, split: saved, width: w, sidebar: left, pointer: CGPoint(x: 1800, y: 510), now: 2,
+    cursor: .ordinary
+  ).split!
+  art.show(target, name, .webpage, split: safe)
+  require(safe.width(in: w) == saved.width(in: w), "focus loss cancels pending press")
+  checkSplitPixels(target, safe)
+  for offset: CGFloat in [-1790, 80] {
+    let r = CGRect(x: offset, y: 64, width: 1380, height: 825)
+    require(
+      EdgeDrag(r, point: CGPoint(x: r.midX, y: r.midY), now: 0) == nil, "center is not border")
+    for dx: CGFloat in [-1, 0, 1] {
+      for dy: CGFloat in [-1, 0, 1] where dx != 0 || dy != 0 {
+        let origin = CGPoint(
+          x: r.midX + dx * (r.width / 2 - 2), y: r.midY + dy * (r.height / 2 - 2))
+        var edge = EdgeDrag(r, point: origin, now: 0)!
+        let point = CGPoint(x: origin.x - dx * 120, y: origin.y - dy * 80)
+        require(edge.clipped(r, point: point, now: 0.01) == r, "border drags require a host resize")
+        let host = CGRect(
+          x: r.minX + max(0, -dx) * 10, y: r.minY + max(0, -dy) * 10, width: r.width - abs(dx) * 10,
+          height: r.height - abs(dy) * 10)
+        let expected = CGRect(
+          x: r.minX + max(0, -dx) * 120, y: r.minY + max(0, -dy) * 80,
+          width: r.width - abs(dx) * 120, height: r.height - abs(dy) * 80)
+        require(
+          edge.clipped(host, point: point, now: 0.02) == expected,
+          "trim inward before delayed window report")
+        require(edge.clipped(host, point: point, now: 0.10) == host, "settle on actual bounds")
+        require(edge.clipped(host, point: origin, now: 0.11) == host, "never predict expansion")
+      }
+    }
+  }
+  note(
+    "PASS input isolation, hold, select, release, regrab, delayed reopen, edges and corners " + name
+  )
+}
+
+func webPreferenceTests(_ dir: URL, _ name: String) {
+  let menu = StyleMenu(directory: dir)
+  let toggle = menu.menu.items[3]
+  let t = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 1440, height: 810))
+  var layout = WebSplit(0.5)
+  menu.showContext(.webpage, canSplit: true)
+  menu.onChange = { [unowned menu] choice in
+    art.webWallpaper = menu.webWallpaper
+    art.style = choice
+    art.show(t, name, .webpage, split: layout)
+  }
+  require(
+    !menu.webWallpaper && toggle.state == .off && toggle.isEnabled && toggle.action != nil,
+    "web off default")
+  for i in 0..<4 {
+    let choice = i % 2
+    menu.menu.performActionForItem(at: choice)
+    layout = i < 2 ? WebSplit(0.5) : nil
+    menu.showContext(.webpage, canSplit: layout != nil)
+    art.show(t, name, .webpage, split: layout)
+    let expected = choice == 1 && layout != nil
+    require(art.visible == expected, "initial web visibility")
+    // A hidden reading panel may still have the previous palette cached.
+    let decodes = art.decodes + (art.clip == name ? 0 : 1)
+    menu.menu.performActionForItem(at: 3)
+    require(
+      toggle.state == .on && menu.menu.items[choice].state == .on
+        && menu.menu.items.last!.title.contains("整窗"), "independent checks")
+    let reload = StyleMenu(directory: dir)
+    require(reload.webWallpaper && reload.selection == menu.selection, "independent reload")
+    require(
+      art.visible && art.trim.frame == art.panel.contentView!.bounds
+        && art.panel.ignoresMouseEvents, "whole web panel")
+    let frame = art.art.frame
+    let ctx = CGContext(
+      data: nil, width: 1440, height: 810, bitsPerComponent: 8, bytesPerRow: 1440 * 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    CATransaction.flush()
+    art.panel.contentView!.layer!.render(in: ctx)
+    let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
+    var count = 0
+    for y in 0..<810 {
+      for x in 830..<1440 {
+        let alpha = bytes[(y * 1440 + x) * 4 + 3]
+        if alpha > 0 { count += 1 }
+        require(alpha <= (choice == 0 ? 15 : 28), "web alpha cap")
+      }
+    }
+    require(count > 1000, "visible web artwork")
+    menu.menu.performActionForItem(at: 1 - choice)
+    require(toggle.state == .on && art.visible, "style preserves web setting")
+    menu.menu.performActionForItem(at: choice)
+    art.show(t, name, .webpage, split: WebSplit(0.2))
+    require(art.art.frame == frame, "whole image stationary on divider change")
+    art.show(t, name, .webpage, split: layout)
+    menu.menu.performActionForItem(at: 3)
+    require(!StyleMenu(directory: dir).webWallpaper && toggle.state == .off, "persist web off")
+    require(art.visible == expected, "disable web restores previous layout")
+    require(art.decodes == decodes, "one decode per palette")
+    if expected { checkSplitPixels(t, layout!) }
+  }
+  menu.menu.performActionForItem(at: 0)
+  art.hide()
+  note("PASS web preference, full and split, alpha cap, persistence, restore " + name)
+}
+
 func splitTests(_ menu: StyleMenu, _ name: String) {
   let wide = Target(number: 1, rect: CGRect(x: 30, y: 30, width: 1440, height: 810))
   let half = WebSplit(0.5)!
@@ -369,9 +565,9 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
     art.show(wide, name, .webpage, split: half)
   }
   art.show(wide, name, .webpage, split: half)
-  require(!art.visible && menu.menu.items[3].title.contains("纯色"), "web reading plain")
+  require(!art.visible && menu.menu.items[5].title.contains("纯色"), "web reading plain")
   menu.menu.performActionForItem(at: 1)
-  require(art.visible && menu.menu.items[3].title.contains("插画"), "web chat switch")
+  require(art.visible && menu.menu.items[5].title.contains("插画"), "web chat switch")
   let id = art.panel.windowNumber
   let hides = art.hideCount
   let decodes = art.decodes
@@ -394,7 +590,7 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
   for x in stride(from: 720, through: 400, by: -8) {
     let split = drag.resolve(
       half, width: 1440, sidebar: 280, down: x == 720,
-      pointer: CGPoint(x: x, y: 400))!
+      pointer: CGPoint(x: x, y: 400), cursor: .resize)!
     art.show(wide, name, .webpage, split: split)
     require(art.trim.frame.maxX <= CGFloat(x) - 47, "divider drag")
   }
@@ -413,6 +609,7 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
   navigationTests(name)
   reversalTests(name)
   continuousArtworkTests(name)
+  inputIsolationTests(name)
   let panoramic = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 2000, height: 600))
   art.show(panoramic, name)
   let full = art.art.frame
@@ -436,14 +633,16 @@ func styleTests() throws {
   let menu = StyleMenu(directory: dir)
   require(menu.selection == .reading && menu.menu.items[0].state == .on, "reading default")
   let items = menu.menu.items
-  require(items.count == 4 && items[2].isSeparatorItem, "two choices above separator")
+  require(
+    items.count == 6 && items[2].isSeparatorItem && items[4].isSeparatorItem,
+    "two choices above separator")
   require(items.prefix(2).allSatisfy { $0.isEnabled && $0.action != nil }, "selectable styles")
   require(
-    !items[3].isEnabled && items[3].action == nil && items[3].image != nil, "informational footer")
+    !items[5].isEnabled && items[5].action == nil && items[5].image != nil, "informational footer")
   for (mode, hint) in [(Pane.webpage, "隐藏"), (.reading, "减淡"), (.start, "新标签页"), (.standard, "聊天")]
   {
     menu.showContext(mode)
-    require(items[3].title.contains(hint) && items[3].state == .off, "context footer")
+    require(items[5].title.contains(hint) && items[5].state == .off, "context footer")
     require(
       items[0].title == WallpaperStyle.reading.title
         && items[1].title == WallpaperStyle.illustration.title, "stable item labels")
@@ -470,14 +669,14 @@ func styleTests() throws {
         switch pane {
         case .start:
           require(
-            peak() > initial + 0.25 && menu.menu.items[3].title.contains("新标签页"),
+            peak() > initial + 0.25 && menu.menu.items[5].title.contains("新标签页"),
             "new tab immediate")
         case .reading:
           require(
             peak() > initial + 0.04 && peak() <= (day ? 0.111 : 0.141), "document changes gently")
         case .webpage:
           require(
-            !art.visible && !art.panel.isVisible && menu.menu.items[3].title.contains("隐藏"),
+            !art.visible && !art.panel.isVisible && menu.menu.items[5].title.contains("隐藏"),
             "web preference only")
         case .standard: require(peak() > initial + 0.25, "chat immediate")
         }
@@ -526,6 +725,9 @@ func styleTests() throws {
         + name)
   }
   for palette in ["Day", "Night"] { splitTests(menu, palette) }
+  for palette in ["Day", "Night"] { webPreferenceTests(dir, palette) }
+  try Data("bad".utf8).write(to: dir.appendingPathComponent("web-wallpaper"))
+  require(!StyleMenu(directory: dir).webWallpaper, "invalid web preference fallback")
   try Data("bad".utf8).write(to: dir.appendingPathComponent("appearance-style"))
   require(StyleMenu(directory: dir).selection == .reading, "invalid style fallback")
   note("PASS invalid preference fallback")

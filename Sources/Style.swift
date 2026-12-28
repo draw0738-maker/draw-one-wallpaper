@@ -19,12 +19,18 @@ final class StyleMenu: NSObject {
   private let footnote = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   private var status: NSStatusItem?
   private let file: URL
+  private let webFile: URL
+  private let webItem = NSMenuItem(
+    title: "内置网页透出壁纸", action: #selector(toggleWeb), keyEquivalent: "")
+  private(set) var webWallpaper: Bool
   private(set) var selection: WallpaperStyle
   var onChange: ((WallpaperStyle) -> Void)?
 
   init(directory: URL) {
     file = directory.appendingPathComponent("appearance-style")
     selection = .load(from: file)
+    webFile = directory.appendingPathComponent("web-wallpaper")
+    webWallpaper = (try? Data(contentsOf: webFile)) == Data("on\n".utf8)
     super.init()
     menu.autoenablesItems = false
     for style in WallpaperStyle.allCases {
@@ -34,6 +40,10 @@ final class StyleMenu: NSObject {
       item.target = self
       item.toolTip = style == .reading ? "淡化壁纸，方便阅读文字" : "加强右侧原画，正文区保留淡化"
     }
+    menu.addItem(.separator())
+    webItem.target = self
+    webItem.toolTip = "勾选后整窗显示淡壁纸，取消勾选恢复网页原色"
+    menu.addItem(webItem)
     menu.addItem(.separator())
     footnote.isEnabled = false
     footnote.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: "当前状态")
@@ -51,6 +61,10 @@ final class StyleMenu: NSObject {
   private func updateFootnote() {
     switch context {
     case .webpage:
+      if webWallpaper {
+        footnote.title = "网页 · 整窗淡壁纸"
+        return
+      }
       footnote.title =
         !canSplit ? "网页 · 已隐藏壁纸" : (selection == .illustration ? "网页原色 · 左侧显示插画" : "网页原色 · 左侧纯色")
     case .reading: footnote.title = "文档 · 壁纸自动减淡"
@@ -77,20 +91,27 @@ final class StyleMenu: NSObject {
   }
   private func update() {
     updateFootnote()
-    for item in menu.items where item.action != nil {
+    webItem.state = webWallpaper ? .on : .off
+    for item in menu.items where item.representedObject != nil {
       item.state = (item.representedObject as? String) == selection.rawValue ? .on : .off
     }
     status?.button?.toolTip = "鲸鱼娘 · " + selection.title
+  }
+  @objc private func toggleWeb() {
+    save(webWallpaper ? "off" : "on", to: webFile) { webWallpaper.toggle() }
   }
   @objc private func choose(_ sender: NSMenuItem) {
     guard let key = sender.representedObject as? String, let style = WallpaperStyle(rawValue: key),
       style != selection
     else { return }
+    save(key, to: file) { selection = style }
+  }
+  private func save(_ key: String, to url: URL, apply: () -> Void) {
     do {
-      try Data((key + "\n").utf8).write(to: file, options: .atomic)
-      selection = style
+      try Data((key + "\n").utf8).write(to: url, options: .atomic)
+      apply()
       update()
-      onChange?(style)
+      onChange?(selection)
     } catch {
       let alert = NSAlert()
       alert.messageText = "无法保存壁纸选择，已保留原效果"

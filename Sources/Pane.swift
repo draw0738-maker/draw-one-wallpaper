@@ -1,5 +1,87 @@
-import Foundation
+import AppKit
 import SQLite3
+
+// A cursor hint is sampled only on a foreground press. System cursors may
+// be copies, so object identity is insufficient. No screen capture needed.
+enum PointerRole {
+  case ordinary, resize, unknown
+
+  static func classify(_ cursor: NSCursor?) -> PointerRole {
+    guard let cursor = cursor else { return .unknown }
+    func matches(_ standard: NSCursor) -> Bool {
+      cursor == standard
+        || (cursor.image.size == standard.image.size && cursor.hotSpot == standard.hotSpot)
+    }
+    if matches(.arrow) || matches(.iBeam) || matches(.pointingHand)
+      || matches(.openHand) || matches(.closedHand)
+    {
+      return .ordinary
+    }
+    if #available(macOS 15.0, *) {
+      if matches(.columnResize) || matches(.frameResize(position: .left, directions: .all)) {
+        return .resize
+      }
+    } else if matches(.resizeLeftRight) {
+      return .resize
+    }
+    return .unknown
+  }
+}
+
+// WindowServer can report the previous frame while the user pulls an outer
+// edge inward. Only trim the affected edge, never extend beyond the host.
+// Confirmation and release always come from the window server.
+struct EdgeDrag {
+  private let xEdge: CGFloat?
+  private let yEdge: CGFloat?
+  private let fromLeft: Bool
+  private let fromBottom: Bool
+  private let initial: CGSize
+  private(set) var previous: CGPoint
+  private var movedAt: Double
+  init?(_ rect: CGRect, point: CGPoint, now: Double) {
+    guard rect.insetBy(dx: -8, dy: -8).contains(point) else { return nil }
+    fromLeft = point.x < rect.midX
+    fromBottom = point.y < rect.midY
+    let x = (fromLeft ? rect.minX : rect.maxX) - point.x
+    let y = (fromBottom ? rect.minY : rect.maxY) - point.y
+    xEdge = abs(x) <= 8 ? x : nil
+    yEdge = abs(y) <= 8 ? y : nil
+    guard xEdge != nil || yEdge != nil else { return nil }
+    initial = rect.size
+    previous = point
+    movedAt = now
+  }
+  mutating func clipped(_ host: CGRect, point: CGPoint, now: Double) -> CGRect {
+    if point != previous {
+      previous = point
+      movedAt = now
+    }
+    guard now - movedAt < 0.055 else { return host }
+    var box = host
+    if let offset = xEdge, host.width != initial.width {
+      let x = point.x + offset
+      if fromLeft {
+        let cut = min(max(0, ceil(x - host.minX)), max(0, host.width - 500))
+        box.origin.x += cut
+        box.size.width -= cut
+      } else {
+        box.size.width = min(host.width, max(500, floor(x - host.minX)))
+      }
+    }
+    if let offset = yEdge, host.height != initial.height {
+      let y = point.y + offset
+      if fromBottom {
+        let cut = min(max(0, ceil(y - host.minY)), max(0, host.height - 340))
+        box.origin.y += cut
+        box.size.height -= cut
+      } else {
+        box.size.height = min(host.height, max(340, floor(y - host.minY)))
+      }
+    }
+    return box
+  }
+}
 
 enum Pane: Int {
   case standard = 0
@@ -56,7 +138,7 @@ struct DividerGuard {
   }
   mutating func resolve(
     _ saved: WebSplit, width w: CGFloat, sidebar: CGFloat,
-    down: Bool, pointer p: CGPoint?
+    down: Bool, pointer p: CGPoint?, cursor: PointerRole = .unknown
   ) -> WebSplit? {
     guard !collapsed || dragging else { return nil }
     // Accept persistence only when it agrees with the observed release.
@@ -66,9 +148,10 @@ struct DividerGuard {
       pending = nil
     }
     let layout = pending ?? saved
-    if down, let p = p, p.y > 44 {
+    if down, cursor == .resize, let p = p, p.y > 44 {
       // A release can be saved late. Allow a new drag to start at the
       // stored position, the observed position, or either minimum stop.
+      // Never infer a drag from location alone, even at the minimum stops.
       let sides: [CGFloat] = [side ?? sidebar, 0, sidebar]
       var distance = CGFloat.infinity
       for left in sides where w > left + 2 * Self.minimum {
@@ -124,7 +207,7 @@ struct PaneGuard {
   private var protectUntil = 0.0
   private var navigationHeld = false
   private var restoring = false
-  private var closedAtRight: Double?
+  private var closedAtRight = false
   private var reopeningUntil: Double?
 
   mutating func cancelPress() {
@@ -134,16 +217,16 @@ struct PaneGuard {
   }
   mutating func resolve(
     _ mode: Pane, split: WebSplit?, width: CGFloat, sidebar: CGFloat,
-    pointer: CGPoint?, now: Double
+    pointer: CGPoint?, now: Double, cursor: PointerRole = .unknown
   ) -> (waiting: Bool, split: WebSplit?) {
     let down = pointer != nil && !pressed
     pressed = pointer != nil
     if !pressed { divider.release() }
     if last == .webpage && mode == .standard && divider.atRightStop {
-      closedAtRight = now
+      closedAtRight = true
     }
     if sidebar != lastSidebar || mode == .reading || mode == .start {
-      closedAtRight = nil
+      closedAtRight = false
       reopeningUntil = nil
     }
     if sidebar != lastSidebar && !divider.collapsed { divider = DividerGuard() }
@@ -151,15 +234,15 @@ struct PaneGuard {
     if down, let p = pointer, p.x >= 0, p.x < width, p.y >= 0,
       p.x < sidebar || p.y <= 44
     {
-      // Immediately reopening a browser just folded by a rightward drag
-      // restores its minimum width even if the saved fraction is stale.
+      // Keep the last right-edge fold across a host resize. Consume it
+      // on a toolbar reopen, or discard it on unrelated navigation.
       reopeningUntil = nil
-      if let closed = closedAtRight, mode == .standard, now - closed < 10,
+      if closedAtRight, mode == .standard,
         p.y <= 44 && width - p.x <= 48
       {
         reopeningUntil = now + 2
       }
-      closedAtRight = nil
+      closedAtRight = false
       navigationHeld = true
       if divider.collapsed {
         // The exit-full-view control restores the minimum chat width.
@@ -190,9 +273,9 @@ struct PaneGuard {
     }
     if let until = reopeningUntil, now <= until { divider.reopenRight() }
     reopeningUntil = nil
-    closedAtRight = nil
+    closedAtRight = false
     let clipped = divider.resolve(
-      layout, width: width, sidebar: sidebar, down: down, pointer: pointer)
+      layout, width: width, sidebar: sidebar, down: down, pointer: pointer, cursor: cursor)
     return (false, clipped)
   }
 }

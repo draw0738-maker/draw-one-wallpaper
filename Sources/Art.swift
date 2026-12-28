@@ -35,14 +35,23 @@ final class Wallpaper {
   private(set) var modeShown = Pane.standard
   private(set) var parked = false
   private(set) var hideCount = 0
-  var style = WallpaperStyle.reading {
+  var webWallpaper = false {
     didSet {
-      // The menu may temporarily take focus. Repaint the existing panel
-      // without raising it above another app or unhiding a web page.
-      guard style != oldValue, visible, let id = last else { return }
-      if modeShown == .webpage && style == .reading { return hide() }
-      paint(Target(number: id, rect: panel.frame), clip, modeShown, webSplit)
+      if webWallpaper != oldValue && modeShown == .webpage { repaint() }
     }
+  }
+  var style = WallpaperStyle.reading {
+    didSet { if style != oldValue { repaint() } }
+  }
+  private var appliedWebWallpaper = false
+  private func allowed(_ mode: Pane, _ split: WebSplit?) -> Bool {
+    mode != .webpage || webWallpaper || (style == .illustration && split != nil)
+  }
+  private func repaint() {
+    // Don't raise a parked panel when changing preferences from the menu.
+    guard visible, let id = last else { return }
+    guard allowed(modeShown, webSplit) else { return hide() }
+    paint(Target(number: id, rect: panel.frame), clip, modeShown, webSplit)
   }
   private var webSplit: WebSplit?
   private var appliedStyle: WallpaperStyle?
@@ -78,7 +87,7 @@ final class Wallpaper {
   private func updateFrame(_ w: Target) {
     if panel.frame != w.rect { panel.setFrame(w.rect, display: false) }
     var b = panel.contentView!.bounds
-    if let split = webSplit {
+    if !webWallpaper, let split = webSplit {
       b.size.width = split.width(in: b.width)
       // The root mask clips the tint and the image together. Keep the same
       // full panel for window stacking and avoid resizing the host.
@@ -95,8 +104,17 @@ final class Wallpaper {
     density.frame = b.offsetBy(dx: -art.frame.minX, dy: -art.frame.minY)
     wash.frame = b
     trim.frame = b
+    if modeShown == .webpage && webWallpaper {
+      // One quiet, stationary image across the entire window. No color wash.
+      let peak: CGFloat = style == .reading ? 0.055 : 0.105
+      density.colors = [0.70, 0.54, 0.60, 0.76, 1.0, 0.78].map {
+        NSColor.black.withAlphaComponent(peak * $0).cgColor
+      }
+      density.locations = [0, 0.28, 0.5, 0.68, 0.9, 1]
+      return
+    }
     if illustrated(modeShown) {
-      if let split = webSplit {
+      if !webWallpaper, let split = webSplit {
         // One continuous image from the window's left edge to the web mask.
         // Sidebar width only affects opacity, never image position or scale.
         let chat = max(0, b.width - split.inset)
@@ -221,7 +239,7 @@ final class Wallpaper {
     CATransaction.flush()
   }
   func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil) {
-    if mode == .webpage && (style != .illustration || split == nil) { return hide() }
+    guard allowed(mode, split) else { return hide() }
     guard
       !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -242,8 +260,9 @@ final class Wallpaper {
   }
   private func paint(_ w: Target, _ name: String, _ mode: Pane, _ split: WebSplit?) {
     let gentle = mode == .start
+    let through = mode == .webpage && webWallpaper
     if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode
-      && appliedStyle == style && split == webSplit
+      && appliedStyle == style && appliedWebWallpaper == through && split == webSplit
     {
       return
     }
@@ -251,7 +270,8 @@ final class Wallpaper {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     webSplit = split
-    let changed = clip != name || modeShown != mode || appliedStyle != style
+    let changed =
+      clip != name || modeShown != mode || appliedStyle != style || appliedWebWallpaper != through
     if changed {
       let day = name == "Day"
       let vivid = illustrated(mode)
@@ -260,6 +280,7 @@ final class Wallpaper {
       clip = name
       modeShown = mode
       appliedStyle = style
+      appliedWebWallpaper = through
       if vivid && gentle {
         trim.colors = [0.16, 0.48, 1, 1, 0.45, 0.14].map {
           NSColor.black.withAlphaComponent($0).cgColor

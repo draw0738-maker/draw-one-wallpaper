@@ -329,12 +329,17 @@ final class Tracker {
     var activeMode = Pane.standard
     var inputTimer: Timer?
     var pointer: CGPoint?
+    var pressRole = PointerRole.unknown
+    var edgeDrag: EdgeDrag?
+    var ignoreUntilRelease = false
 
     func pauseInput() {
       inputTimer?.invalidate()
       inputTimer = nil
       activeTarget = nil
       pointer = nil
+      edgeDrag = nil
+      pressRole = .unknown
       layout.cancelPress()
     }
     func sampleInput() {
@@ -342,16 +347,42 @@ final class Tracker {
         !a.isTerminated, tracker.intro == nil
       else { return pauseInput() }
       let down = NSEvent.pressedMouseButtons & 1 != 0
-      guard down || pointer != nil else { return }
+      if ignoreUntilRelease {
+        if !down { ignoreUntilRelease = false }
+        return
+      }
+      guard down || pointer != nil || edgeDrag != nil else { return }
+      let now = uptimeNow()
+      if !down && edgeDrag != nil {
+        edgeDrag = nil
+        refresh()
+        return
+      }
       var next: CGPoint?
       if down {
         let point = NSEvent.mouseLocation
-        guard pointer != nil || target.rect.contains(point) else { return }
+        if pointer == nil && edgeDrag == nil {
+          edgeDrag = EdgeDrag(target.rect, point: point, now: now)
+          if edgeDrag == nil {
+            guard target.rect.contains(point) else {
+              ignoreUntilRelease = true
+              return
+            }
+            pressRole =
+              activeMode == .webpage ? PointerRole.classify(NSCursor.currentSystem) : .unknown
+          }
+        }
+        if let edge = edgeDrag {
+          guard point != edge.previous else { return }
+          quickUntil = now + 0.20
+          refresh()
+          return
+        }
         next = CGPoint(x: point.x - target.rect.minX, y: target.rect.maxY - point.y)
       }
       guard next != pointer else { return }
       pointer = next
-      draw(target, mode: activeMode, now: uptimeNow())
+      draw(target, mode: activeMode, now: now)
     }
     func watchInput(_ target: Target, _ mode: Pane) {
       if trackedWindow != target.number {
@@ -362,7 +393,9 @@ final class Tracker {
       activeTarget = target
       activeMode = mode
       guard inputTimer == nil else { return }
-      // Fast button edges without polling window metadata or SQLite at this rate.
+      // A press already in progress when switching windows or apps has
+      // no trustworthy starting point. Wait for the next complete gesture.
+      ignoreUntilRelease = NSEvent.pressedMouseButtons & 1 != 0
       let t = Timer(timeInterval: 1.0 / 90, repeats: true) { [weak self] _ in self?.sampleInput() }
       inputTimer = t
       RunLoop.main.add(t, forMode: .common)
@@ -414,7 +447,7 @@ final class Tracker {
     func draw(_ target: Target, mode: Pane, now: Double) {
       let result = layout.resolve(
         mode, split: pane.split, width: target.rect.width,
-        sidebar: pane.sidebar, pointer: pointer, now: now)
+        sidebar: pane.sidebar, pointer: pointer, now: now, cursor: pressRole)
       if result.waiting {
         wallpaper.suspend()
         return
@@ -447,7 +480,14 @@ final class Tracker {
         lastFrame = target.rect
       }
       watchInput(target, mode)
-      draw(target, mode: mode, now: now)
+      if edgeDrag != nil, NSEvent.pressedMouseButtons & 1 != 0,
+        let clipped = edgeDrag?.clipped(target.rect, point: NSEvent.mouseLocation, now: now)
+      {
+        draw(Target(number: target.number, rect: clipped), mode: mode, now: now)
+        CATransaction.flush()
+      } else {
+        draw(target, mode: mode, now: now)
+      }
     }
     @objc func deactivate(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -466,9 +506,11 @@ final class Tracker {
       if let a = current, a.isActive, !a.isHidden { refresh() } else { stopPaper() }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+      wallpaper.webWallpaper = styles.webWallpaper
       wallpaper.style = styles.selection
       styles.onChange = { [weak self] style in
         guard let self = self else { return }
+        self.wallpaper.webWallpaper = self.styles.webWallpaper
         self.wallpaper.style = style
         if let a = self.current { self.track(a) }
       }
@@ -501,7 +543,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.5 existing=\(tracker.seen.count)")
+      note("ready v6.6.6 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
