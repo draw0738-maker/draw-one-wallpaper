@@ -103,6 +103,11 @@ func checkSplitPixels(_ target: Target, _ layout: WebSplit) {
   CATransaction.flush()
   art.panel.contentView!.layer!.render(in: ctx)
   let edge = Int(layout.width(in: target.rect.width))
+  if edge > 0 {
+    require(art.art.frame.size == artBox(target.rect.size).size, "full artwork dimensions")
+    require(art.trim.frame.height == target.rect.height, "full-height clip")
+    require(abs(art.art.frame.maxX - CGFloat(edge)) < 0.01, "right edge aligned")
+  }
   let pixels = ctx.data!.assumingMemoryBound(to: UInt8.self)
   var marked = 0
   for y in 0..<height {
@@ -130,6 +135,15 @@ func navigationTests(_ name: String) {
       mode, split: mode == .webpage ? split : nil, width: w,
       sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: y) }, now: time)
     if result.waiting { art.suspend() } else { art.show(target, name, mode, split: result.split) }
+    if !result.waiting && result.split != nil {
+      let full = artBox(target.rect.size)
+      require(
+        art.art.frame.size == full.size && art.art.frame.minY == full.minY,
+        "drag does not zoom or shift vertically")
+      require(
+        abs(art.art.frame.maxX - art.trim.frame.maxX) < 0.01,
+        "portrait follows mask")
+    }
     return result.split
   }
   var longPress = PaneGuard()
@@ -264,6 +278,18 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
   require(art.trim.frame.size == wide.rect.size, "restore full clip after webpage")
   art.show(wide, name, .webpage, split: half)
   navigationTests(name)
+  let panoramic = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 2000, height: 600))
+  art.show(panoramic, name)
+  let full = art.art.frame
+  for ratio in [0.0, 0.5, 0.9, 1.0] {
+    let split = WebSplit(ratio)!
+    art.show(panoramic, name, .webpage, split: split)
+    require(
+      art.art.frame.size == full.size && art.art.frame.minY == full.minY,
+      "ultrawide scale preserved")
+    checkSplitPixels(panoramic, split)
+  }
+  note("PASS full scale, right edge, vertical alignment, narrow to ultrawide " + name)
   menu.menu.performActionForItem(at: 0)
   require(!art.visible, "remove in reading mode")
   note("PASS split web mask, 20 pixel checks, drag, switch and restore " + name)

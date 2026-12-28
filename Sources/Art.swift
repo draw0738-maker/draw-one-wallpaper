@@ -90,14 +90,10 @@ final class Wallpaper {
       }
     }
     panel.contentView!.layer!.cornerRadius = display(w.rect)?.frame == w.rect ? 0 : 16
-    if webSplit != nil {
-      // Keep the portrait proportional in a narrow chat. Fade the smaller
-      // composition at both ends instead of cropping to an enlarged eye.
-      let h = min(b.height, b.width * 1.18)
-      b.origin.y = floor(b.midY - h * 0.46)
-      b.size.height = floor(h * 0.92)
-    }
-    art.frame = artBox(b.size).offsetBy(dx: b.minX, dy: b.minY)
+    // Size against the host only. The chat pane is a viewport onto
+    // the same full-size artwork. Its right edge anchors the portrait.
+    let full = artBox(panel.contentView!.bounds.size)
+    art.frame = full.offsetBy(dx: b.maxX - full.maxX, dy: 0)
     density.frame = b.offsetBy(dx: -art.frame.minX, dy: -art.frame.minY)
     wash.frame = b
     trim.frame = b
@@ -259,12 +255,7 @@ final class Wallpaper {
       clip = name
       modeShown = mode
       appliedStyle = style
-      if mode == .webpage {
-        trim.colors = [0, 0.18, 1, 1, 0.18, 0].map {
-          NSColor.black.withAlphaComponent($0).cgColor
-        }
-        trim.locations = [0, 0.10, 0.33, 0.67, 0.90, 1]
-      } else if vivid && gentle {
+      if vivid && gentle {
         trim.colors = [0.16, 0.48, 1, 1, 0.45, 0.14].map {
           NSColor.black.withAlphaComponent($0).cgColor
         }

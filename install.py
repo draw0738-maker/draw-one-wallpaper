@@ -159,7 +159,7 @@ def main():
         started = True
         log = base / "events.log"
         for _ in range(80):
-            if log.exists() and "ready v6.6.2" in log.read_text() and loaded():
+            if log.exists() and "ready v6.6.3" in log.read_text() and loaded():
                 print("已安装。完全退出 Codex 后，从原图标打开。点菜单栏波浪图标可切换阅读版和插画版。")
                 return
             time.sleep(0.2)
