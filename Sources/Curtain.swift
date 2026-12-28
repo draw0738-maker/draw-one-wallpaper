@@ -70,8 +70,18 @@ struct Target {
     return front(pid, rows, height: CGDisplayBounds(CGMainDisplayID()).height)
   }
   static func front(_ pid: pid_t, _ rows: [[String: Any]], height: CGFloat) -> Target? {
+    focus(pid, rows, height: height).main
+  }
+  // The tab preview is a normal window with very large transparent margins.
+  // It can be wider than a small editor. Only classify it relative to another
+  // same-process window behind it, never by a global minimum window size.
+  static func focus(
+    _ pid: pid_t, _ rows: [[String: Any]], height: CGFloat, retaining: Int? = nil
+  )
+    -> (main: Target?, previewHost: Target?)
+  {
     var above = [CGRect]()
-    for row in rows {
+    for (index, row) in rows.enumerated() {
       guard let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
         owner != getpid(),
         (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
@@ -80,14 +90,33 @@ struct Target {
         let rect = CGRect(dictionaryRepresentation: b), rect.width > 2, rect.height > 2
       else { continue }
       if owner == pid {
-        guard let w = find(pid, nil, [row], height: height),
-          !above.contains(where: { $0.intersects(rect) })
-        else { return nil }
-        return w
+        guard !above.contains(where: { $0.intersects(rect) }) else { return (nil, nil) }
+        var previewHost: Target?
+        for behind in rows.dropFirst(index + 1) {
+          guard let host = find(pid, nil, [behind], height: height) else { continue }
+          let box = CGRect(x: host.rect.minX, y: height - host.rect.maxY,
+                           width: host.rect.width, height: host.rect.height)
+          // Only count the footprint on the host. Transparent margins can
+          // make the shell taller than a small main window. An equally sized
+          // window or a separate editor on a second display remains eligible.
+          let overlap = box.intersection(rect)
+          guard !overlap.isNull, overlap.width >= min(96, rect.width * 0.5),
+            overlap.height >= min(80, rect.height * 0.5),
+            rect.width < box.width, overlap.width < box.width * 0.88,
+            overlap.width * overlap.height < box.width * box.height * 0.72,
+            rect.maxX >= box.maxX - 96, rect.minY <= box.minY + 96
+          else { continue }
+          // A resizing popover can briefly have a second shell below it.
+          // Prefer the tracked host when both shapes look like a parent.
+          if host.number == retaining || retaining == nil { return (nil, host) }
+          if previewHost == nil { previewHost = host }
+        }
+        if let host = previewHost { return (nil, host) }
+        return (find(pid, nil, [row], height: height), nil)
       }
       above.append(rect)
     }
-    return nil
+    return (nil, nil)
   }
   static func visible(_ pid: pid_t, _ number: Int?) -> Target? {
     let rows =
@@ -450,6 +479,7 @@ final class Tracker {
         sidebar: pane.sidebar, pointer: pointer, now: now, cursor: pressRole,
         windowOrigin: target.rect.origin)
       if result.waiting {
+        if layout.leavingPreview(now: now) && wallpaper.keepClippedChat(target) { return }
         wallpaper.suspend()
         return
       }
@@ -469,7 +499,28 @@ final class Tracker {
         lastPalette = now
         palette = Palette.current()
       }
-      guard let target = Target.foreground(a.processIdentifier) else {
+      let rows = Target.onScreen()
+      let h = CGDisplayBounds(CGMainDisplayID()).height
+      let focus = Target.focus(
+        a.processIdentifier, rows, height: h, retaining: trackedWindow)
+      if let host = focus.previewHost {
+        // Never raise the paper over the preview, or attach the paper to it.
+        // Keep the same host and its measured split until the popup goes away.
+        let down = NSEvent.pressedMouseButtons & 1 != 0
+        if trackedWindow != host.number {
+          layout = PaneGuard()
+          trackedWindow = host.number
+        }
+        layout.coveredByPreview(now: now, down: down || pointer != nil)
+        pauseInput()
+        wallpaper.underPreview(host, rows: rows, height: h, webActive: webActive)
+        // A real app switch can poll slowly. Here the user may reopen the
+        // pane while still hovering. Keep foreground cadence and catch taps.
+        background = false
+        quickUntil = now + 0.12
+        return
+      }
+      guard let target = focus.main else {
         pauseInput()
         if webActive && wallpaper.modeShown != .webpage { wallpaper.hide() }
         if wallpaper.visible { park(a) }
@@ -479,6 +530,11 @@ final class Tracker {
       if target.rect != lastFrame {
         quickUntil = now + 0.24
         lastFrame = target.rect
+      }
+      // The click that dismisses the preview may be visible for the
+      // first time here. watchInput intentionally ignores a held button.
+      if layout.previewPresent && trackedWindow == target.number {
+        layout.dismissedPreview(now: now, down: NSEvent.pressedMouseButtons & 1 != 0)
       }
       watchInput(target, mode)
       if edgeDrag != nil, NSEvent.pressedMouseButtons & 1 != 0,
@@ -544,7 +600,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.7 existing=\(tracker.seen.count)")
+      note("ready v6.6.8 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

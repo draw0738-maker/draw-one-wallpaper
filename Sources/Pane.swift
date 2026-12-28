@@ -221,6 +221,26 @@ struct PaneGuard {
   private var titlePress: (point: CGPoint, origin: CGPoint, moved: Bool, toggle: Bool)?
   private static let sidebarButton = CGRect(x: 90, y: 10, width: 30, height: 24)
   private var protectUntil = 0.0
+  // A preview can outlive both the click and the saved tab transition. The
+  // first snapshot after it vanishes can still say "chat" during a reopen.
+  // Only delay that stale full-width state. Ordinary hovering over an
+  // established chat must not make the wallpaper blink on pointer exit.
+  private var previewUntil = 0.0
+  private var lastPreview: Double?
+  var previewPresent: Bool { lastPreview != nil }
+  mutating func dismissedPreview(now: Double, down: Bool) {
+    if let lastPreview = lastPreview, now - lastPreview <= 0.15, down {
+      previewUntil = now + 0.85
+    }
+    lastPreview = nil
+  }
+  func leavingPreview(now: Double) -> Bool { now < previewUntil }
+  mutating func coveredByPreview(now: Double, down: Bool) {
+    lastPreview = now
+    if last == nil || last == .webpage || down || now < protectUntil || now < previewUntil {
+      previewUntil = now + 0.85
+    }
+  }
   private var navigationHeld = false
   private var restoring = false
   private var closedAtRight = false
@@ -302,7 +322,11 @@ struct PaneGuard {
       protectUntil = max(protectUntil, now + 0.18)
     }
     last = mode
-    if now < protectUntil {
+    // A prompt return to a known split is already safe. Do not blank
+    // the clipped artwork again for the remaining toolbar click delay.
+    if mode == .webpage && now < previewUntil { protectUntil = 0 }
+    if mode != .standard { previewUntil = 0 }
+    if now < protectUntil || now < previewUntil {
       return (true, nil)
     }
     if restoring {

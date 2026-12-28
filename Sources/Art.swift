@@ -251,6 +251,24 @@ final class Wallpaper {
     else { return hide() }
     resume()
     paint(w, name, mode, mode == .webpage ? split : nil)
+    restoreOpacity()
+  }
+  // Preserve a previously rendered, safely clipped chat while the preview
+  // floats above it. Never raise the panel or expand to a full-width image.
+  @discardableResult
+  func keepClippedChat(_ host: Target) -> Bool {
+    guard visible, parked, last == host.number, panel.frame == host.rect,
+      modeShown == .webpage, !webWallpaper, webSplit != nil else { return false }
+    restoreOpacity()
+    return true
+  }
+  func underPreview(_ host: Target, rows: [[String: Any]], height: CGFloat, webActive: Bool) {
+    guard visible else { return }
+    guard last == host.number, !webActive || modeShown == .webpage,
+      parkChecked(host, rows: rows, height: height) else { return hide() }
+    keepClippedChat(host)
+  }
+  private func restoreOpacity() {
     if visible && trim.opacity == 0 {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
