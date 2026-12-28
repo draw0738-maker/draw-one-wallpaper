@@ -8,54 +8,154 @@ enum Pane: Int {
   case reading = 3
 }
 
-// The v3 preference is a fraction of the resizable span, not of the window.
-// Assume a collapsed sidebar and the smaller minimum chat width. Both choices
-// move the boundary left. Leave extra room for rounding and the divider.
+// Only a divider drag confirms whether the stored sidebar width is in use.
+// Without confirmation reserve the sidebar, but use the smaller right edge.
 struct WebSplit: Equatable {
   let ratio: CGFloat
-  var dragLimit: CGFloat?
+  var inset: CGFloat = 0
+  var sidebar: CGFloat = 0
   init?(_ fraction: Double) {
     guard fraction.isFinite, (0...1).contains(fraction) else { return nil }
     ratio = CGFloat(fraction)
   }
+  func divider(_ w: CGFloat, _ left: CGFloat) -> CGFloat {
+    w - 320 - ratio * max(0, w - left - 640)
+  }
   func width(in window: CGFloat) -> CGFloat {
-    guard window >= 720 else { return 0 }
-    let right = 320 + ratio * (window - 640)
-    return max(0, min(floor(window - right - 48), dragLimit ?? window))
+    let edge = floor(divider(window, sidebar) - 48)
+    return window >= 720 && edge >= inset + 120 ? edge : 0
   }
 }
 
-// The app saves a new ratio on mouse-up. Until that write arrives, only
-// allow a drag near the divider to shrink the last known safe area.
+// Offsets are window-local, measured from its top left. A drag must
+// originate at a plausible divider and move horizontally before it can
+// enlarge the mask. Store the final fraction, not an absolute pixel cap.
 struct DividerGuard {
-  private var tracking = false
-  private var pressed = false
-  private var limit: CGFloat?
-  private var until: Double = 0
-  mutating func constrain(_ split: WebSplit, width: CGFloat, pointerX: CGFloat?, now: Double)
-    -> WebSplit
-  {
-    if let x = pointerX {
-      if !pressed {
-        tracking = x >= split.width(in: width) - 80 && x <= width - 220
-      }
-      pressed = true
-      if tracking {
-        limit = max(0, floor(x - 56))
-        until = now + 0.5
-      }
-    } else {
-      pressed = false
-      tracking = false
-      if now >= until { limit = nil }
+  private var anchor: CGPoint?
+  private var candidate: CGFloat = 0
+  private var side: CGFloat?
+  private var pending: WebSplit?
+  private var dragging = false
+  private(set) var collapsed = false
+
+  mutating func release() {
+    anchor = nil
+    dragging = false
+  }
+  mutating func restore() {
+    release()
+    collapsed = false
+    pending = WebSplit(1)
+  }
+  mutating func resolve(
+    _ saved: WebSplit, width w: CGFloat, sidebar: CGFloat,
+    down: Bool, pointer p: CGPoint?
+  ) -> WebSplit? {
+    guard !collapsed else { return nil }
+    // Accept persistence only when it agrees with the observed release.
+    if !dragging, let held = pending,
+      abs(held.divider(w, side ?? 0) - saved.divider(w, side ?? 0)) < 8
+    {
+      pending = nil
     }
-    var result = split
-    result.dragLimit = limit
-    return result
+    let layout = pending ?? saved
+    if down, let p = p, p.y > 44 {
+      let candidates: [CGFloat] = [0, sidebar]
+      if let best = candidates.min(by: {
+        abs(layout.divider(w, $0) - p.x) < abs(layout.divider(w, $1) - p.x)
+      }), abs(layout.divider(w, best) - p.x) <= 24, w > best + 640 {
+        anchor = p
+        candidate = best
+      }
+    }
+    if let origin = anchor, let p = p {
+      let left = candidate
+      if !dragging {
+        if abs(p.y - origin.y) > max(8, abs(p.x - origin.x)) {
+          release()
+        } else if abs(p.x - origin.x) > 4 {
+          dragging = true
+          side = left
+        }
+      }
+      if dragging {
+        if p.x < left + 308 {
+          collapsed = true
+          release()
+          return nil
+        }
+        let span = max(1, w - left - 640)
+        pending = WebSplit(Double(min(1, max(0, (w - 320 - p.x) / span))))
+      }
+    }
+    var result = pending ?? saved
+    result.sidebar = side ?? 0
+    result.inset = side ?? sidebar
+    return result.width(in: w) > 0 ? result : nil
   }
 }
 
-// Only the layout classification and a validated ratio leave SQLite. No page URL, title, tab ID,
+struct PaneGuard {
+  private var divider = DividerGuard()
+  private var pressed = false
+  private var last: Pane?
+  private var lastSidebar: CGFloat?
+  private var protectUntil = 0.0
+  private var navigationHeld = false
+  private var restoring = false
+
+  mutating func cancelPress() {
+    pressed = false
+    navigationHeld = false
+    divider.release()
+  }
+  mutating func resolve(
+    _ mode: Pane, split: WebSplit?, width: CGFloat, sidebar: CGFloat,
+    pointer: CGPoint?, now: Double
+  ) -> (waiting: Bool, split: WebSplit?) {
+    let down = pointer != nil && !pressed
+    pressed = pointer != nil
+    if !pressed { divider.release() }
+    if sidebar != lastSidebar && !divider.collapsed { divider = DividerGuard() }
+    lastSidebar = sidebar
+    if down, let p = pointer, p.x >= 0, p.x < width, p.y >= 0,
+      p.x < sidebar || p.y <= 44
+    {
+      navigationHeld = true
+      if divider.collapsed {
+        // The exit-full-view control restores the minimum chat width.
+        restoring = p.y <= 44 && width - p.x <= 112
+      } else {
+        divider = DividerGuard()
+      }
+    }
+    if navigationHeld {
+      protectUntil = now + 0.78
+      navigationHeld = pressed
+    }
+    // Cover delayed writes as well as intermediate non-browser layouts.
+    if last == .webpage && mode != .webpage {
+      protectUntil = max(protectUntil, now + 0.18)
+    }
+    last = mode
+    if now < protectUntil {
+      return (true, nil)
+    }
+    if restoring {
+      if divider.collapsed { divider.restore() }
+      restoring = false
+    }
+    if mode != .webpage { divider = DividerGuard() }
+    guard mode == .webpage, let layout = split else {
+      return (false, nil)
+    }
+    let clipped = divider.resolve(
+      layout, width: width, sidebar: sidebar, down: down, pointer: pointer)
+    return (false, clipped)
+  }
+}
+
+// Only layout type and validated dimensions leave SQLite. No page URL, title, tab ID,
 // thread ID, or document is returned to the helper or written to logs.
 final class PaneReader {
   static let query = """
@@ -85,10 +185,13 @@ final class PaneReader {
        WHERE a.mode=1 AND json_extract(a.layout,'$.topology.layoutMode')='split'
          AND json_extract(a.layout,'$.topology.rightPanelFullWidth')=0
          AND coalesce(json_extract(a.layout,'$.topology.selectedSurface'),'chat')='chat'
-         AND coalesce(json_extract(a.layout,'$.topology.sidePanelSelectedSurface'),'content')='content')
+         AND coalesce(json_extract(a.layout,'$.topology.sidePanelSelectedSurface'),'content')='content'),
+      (SELECT CASE WHEN json_valid(value) THEN
+         CASE WHEN json_type(value) IN ('integer','real') THEN json_extract(value,'$') END
+       END FROM settings WHERE scope='electron-owner-atoms:signed-out' AND key='sidebar-width')
 
     """
-  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?)? {
+  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat)? {
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else {
       return nil
@@ -98,11 +201,13 @@ final class PaneReader {
     guard let mode = Pane(rawValue: Int(sqlite3_column_int(stmt, 0))) else { return nil }
     let ratio =
       sqlite3_column_type(stmt, 1) == SQLITE_NULL ? nil : WebSplit(sqlite3_column_double(stmt, 1))
-    return (mode, ratio)
+    let width = sqlite3_column_double(stmt, 2)
+    return (mode, ratio, (180...620).contains(width) ? CGFloat(width) : 280)
   }
   let file: URL
   private var stamp: [Date?]?
   private(set) var split: WebSplit?
+  private(set) var sidebar: CGFloat = 280
   private var last = Pane.standard
   init(
     file: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -139,6 +244,7 @@ final class PaneReader {
     guard let updated = Self.read(db) else { return last }
     last = updated.mode
     split = updated.split
+    sidebar = updated.sidebar
     stamp = dates
     return last
   }

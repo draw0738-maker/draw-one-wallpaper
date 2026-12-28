@@ -76,32 +76,38 @@ final class Wallpaper {
   // Inactive: share the normal application level, immediately above the
   // host and below the app in front of it. Do not keep a floating panel.
   private func updateFrame(_ w: Target) {
-    panel.setFrame(w.rect, display: false)
+    if panel.frame != w.rect { panel.setFrame(w.rect, display: false) }
     var b = panel.contentView!.bounds
     if let split = webSplit {
-      b.size.width = split.width(in: b.width)
+      let right = split.width(in: b.width)
+      b.origin.x = ceil(split.inset)
+      b.size.width = max(0, right - b.minX)
       // The root mask clips the tint and the image together. Keep the same
       // full panel for window stacking and avoid resizing the host.
-      if b.width <= 0 {
+      if b.size.width <= 0 {
         trim.frame = .zero
         return
       }
     }
     panel.contentView!.layer!.cornerRadius = display(w.rect)?.frame == w.rect ? 0 : 16
-    art.frame = artBox(b.size)
-    density.frame = CGRect(origin: CGPoint(x: -art.frame.minX, y: -art.frame.minY), size: b.size)
+    if webSplit != nil {
+      // Keep the portrait proportional in a narrow chat. Fade the smaller
+      // composition at both ends instead of cropping to an enlarged eye.
+      let h = min(b.height, b.width * 1.18)
+      b.origin.y = floor(b.midY - h * 0.46)
+      b.size.height = floor(h * 0.92)
+    }
+    art.frame = artBox(b.size).offsetBy(dx: b.minX, dy: b.minY)
+    density.frame = b.offsetBy(dx: -art.frame.minX, dy: -art.frame.minY)
     wash.frame = b
     trim.frame = b
     if illustrated(modeShown) {
       if modeShown == .webpage {
-        // A wide portrait can sit underneath text in the narrow chat.
-        // Fade into the native background before the edge of the mask.
-        let levels: [CGFloat] =
-          clip == "Day"
-          ? [0.04, 0.05, 0.10, 0.15, 0.22, 0.30, 0]
-          : [0.04, 0.06, 0.10, 0.14, 0.20, 0.25, 0]
+        let room = min(1, max(0, (b.width - 280) / 740))
+        let peak = (clip == "Day" ? 0.12 : 0.10) + 0.06 * room
+        let levels: [CGFloat] = [0, 0.035, 0.055, 0.070, peak * 0.8, peak, 0]
         density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
-        density.locations = [0, 0.27, 0.48, 0.66, 0.80, 0.92, 1]
+        density.locations = [0, 0.18, 0.43, 0.63, 0.79, 0.91, 1]
         return
       }
       if modeShown == .start {
@@ -202,6 +208,17 @@ final class Wallpaper {
     trim.endPoint = CGPoint(x: 0, y: 1)
     wash.locations = [0, 0.18, 0.42, 0.73, 1]
   }
+  // Suppress both pigment and wash while the host saves its new layout.
+  // Keep this panel seated, without changing the user's wallpaper choice.
+  func suspend() {
+    guard visible, trim.opacity != 0 else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    trim.removeAnimation(forKey: "return")
+    trim.opacity = 0
+    CATransaction.commit()
+    CATransaction.flush()
+  }
   func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil) {
     if mode == .webpage && (style != .illustration || split == nil) { return hide() }
     guard
@@ -210,6 +227,17 @@ final class Wallpaper {
     else { return hide() }
     resume()
     paint(w, name, mode, mode == .webpage ? split : nil)
+    if visible && trim.opacity == 0 {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      trim.opacity = 1
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 0
+      fade.toValue = 1
+      fade.duration = 0.14
+      trim.add(fade, forKey: "return")
+      CATransaction.commit()
+    }
   }
   private func paint(_ w: Target, _ name: String, _ mode: Pane, _ split: WebSplit?) {
     let gentle = mode == .start
@@ -231,7 +259,12 @@ final class Wallpaper {
       clip = name
       modeShown = mode
       appliedStyle = style
-      if vivid && gentle {
+      if mode == .webpage {
+        trim.colors = [0, 0.18, 1, 1, 0.18, 0].map {
+          NSColor.black.withAlphaComponent($0).cgColor
+        }
+        trim.locations = [0, 0.10, 0.33, 0.67, 0.90, 1]
+      } else if vivid && gentle {
         trim.colors = [0.16, 0.48, 1, 1, 0.45, 0.14].map {
           NSColor.black.withAlphaComponent($0).cgColor
         }

@@ -64,6 +64,10 @@ for change in [
   sql("RELEASE layout")
 }
 require(PaneReader.read(fixtureDB)?.split?.ratio == 0.4, "restore split")
+sql("INSERT INTO settings VALUES('electron-owner-atoms:signed-out','sidebar-width','294')")
+require(PaneReader.read(fixtureDB)?.sidebar == 294, "sidebar preference")
+sql("UPDATE settings SET value='-999' WHERE key='sidebar-width'")
+require(PaneReader.read(fixtureDB)?.sidebar == 280, "invalid sidebar preference")
 sqlite3_close(fixtureDB)
 note("PASS 140 web/start/reading/standard changes and closed browser")
 let tracker = Tracker()
@@ -103,11 +107,110 @@ func checkSplitPixels(_ target: Target, _ layout: WebSplit) {
   var marked = 0
   for y in 0..<height {
     for x in 0..<width where pixels[(y * width + x) * 4 + 3] != 0 {
-      require(x < edge, "web pixels changed")
+      require(x < edge && x >= Int(ceil(layout.inset)), "web or sidebar pixels changed")
+      require(pixels[(y * width + x) * 4 + 3] <= 47, "split alpha cap")
       marked += 1
     }
   }
   require(edge == 0 ? marked == 0 : marked > 1000, "chat artwork")
+}
+
+func navigationTests(_ name: String) {
+  let w: CGFloat = 2287
+  let sidebar: CGFloat = 294
+  let target = Target(number: 1, rect: CGRect(x: 0, y: 0, width: w, height: 1289))
+  let saved = WebSplit(0.736)!
+  var state = PaneGuard()
+  @discardableResult
+  func update(
+    _ time: Double, _ x: CGFloat? = nil, y: CGFloat = 500,
+    mode: Pane = .webpage, split: WebSplit? = saved
+  ) -> WebSplit? {
+    let result = state.resolve(
+      mode, split: mode == .webpage ? split : nil, width: w,
+      sidebar: sidebar, pointer: x.map { CGPoint(x: $0, y: y) }, now: time)
+    if result.waiting { art.suspend() } else { art.show(target, name, mode, split: result.split) }
+    return result.split
+  }
+  var longPress = PaneGuard()
+  for t in [0.0, 0.9, 1.4, 1.5, 2.0] {
+    let result = longPress.resolve(
+      .standard, split: nil, width: w, sidebar: sidebar,
+      pointer: t < 1.5 ? CGPoint(x: 120, y: 540) : nil, now: t)
+    require(result.waiting, "protect delayed switch after long press")
+  }
+  require(
+    !longPress.resolve(
+      .standard, split: nil, width: w, sidebar: sidebar,
+      pointer: nil, now: 2.4
+    ).waiting, "finish navigation after long press")
+  update(0, mode: .standard)
+  let id = art.panel.windowNumber
+  let hides = art.hideCount
+  update(0.2, 600, mode: .standard)
+  update(0.3, mode: .standard)
+  require(art.trim.opacity == 1, "chat click stable")
+  update(1, 130, mode: .standard)
+  update(1.05, mode: .standard)
+  update(1.55, mode: .standard)
+  require(art.trim.opacity == 0 && art.visible, "shield old wallpaper during delayed navigation")
+  update(1.58)
+  let start = update(1.85)!
+  require(
+    art.trim.opacity == 1 && art.hideCount == hides && art.panel.windowNumber == id,
+    "same panel after navigation")
+  checkSplitPixels(target, start)
+  update(2, 1630)
+  update(2.1, 1820)
+  require(update(2.2) == start, "selection within web content")
+  update(3, 974)
+  for x in stride(from: 940, through: 620, by: -20) {
+    let split = update(3.1, CGFloat(x))!
+    require(abs(art.trim.frame.maxX - CGFloat(x) + 48) <= 1, "following drag left")
+    require(split.inset == sidebar, "sidebar calibrated")
+  }
+  checkSplitPixels(target, update(3.3, 615)!)
+  update(3.4, 560)
+  update(3.5, 310)
+  require(!art.visible, "full browser while held")
+  update(3.6)
+  state.cancelPress()
+  update(4, split: nil)
+  update(5)
+  update(8.9)
+  require(!art.visible, "no rebound after release and stale width")
+  update(9, w - 56, y: 23)
+  update(9.05)
+  let restored = update(9.9)!
+  require(art.trim.frame.maxX <= sidebar + 320, "restore at minimum chat")
+  checkSplitPixels(target, restored)
+  update(10, 616)
+  for x in stride(from: 650, through: 1540, by: 10) {
+    update(10.1, CGFloat(x))
+    require(abs(art.trim.frame.maxX - CGFloat(x) + 48) <= 1, "following drag right")
+  }
+  let held = update(10.6)!
+  require(update(16) == held && art.trim.frame.maxX > 1480, "ignore stale fraction")
+  checkSplitPixels(target, held)
+  let confirmed = update(17, split: WebSplit(427.0 / 1353))!
+  require(abs(confirmed.width(in: w) - held.width(in: w)) <= 1, "persist without jumping")
+  update(18, 1540, split: confirmed)
+  update(18.1, 985, split: confirmed)
+  let final = update(18.3, split: confirmed)!
+  require(abs(final.width(in: w) - 937) <= 1, "second drag")
+  checkSplitPixels(target, final)
+  for i in 0..<60 {
+    require(update(19 + Double(i) / 60, split: final) == final, "scroll stability")
+  }
+  update(20, 900, y: 20)
+  update(20.1, mode: .standard)
+  update(20.2, mode: .standard)
+  require(art.trim.opacity == 0, "intermediate chat protected")
+  update(21, mode: .standard)
+  require(art.trim.opacity == 1 && art.trim.frame.size == target.rect.size, "chat restored")
+  note(
+    "PASS navigation delay, bidirectional divider, collapse, stale release, restore, scroll " + name
+  )
 }
 
 func splitTests(_ menu: StyleMenu, _ name: String) {
@@ -141,15 +244,18 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
     }
   }
   var drag = DividerGuard()
-  for x in stride(from: 800, through: 400, by: -8) {
-    let split = drag.constrain(half, width: 1440, pointerX: CGFloat(x), now: 1)
+  for x in stride(from: 720, through: 400, by: -8) {
+    let split = drag.resolve(
+      half, width: 1440, sidebar: 280, down: x == 720,
+      pointer: CGPoint(x: x, y: 400))!
     art.show(wide, name, .webpage, split: split)
-    require(art.trim.frame.maxX <= CGFloat(x) - 48, "divider drag")
+    require(art.trim.frame.maxX <= CGFloat(x) - 47, "divider drag")
   }
-  let held = drag.constrain(half, width: 1440, pointerX: nil, now: 1.15)
+  drag.release()
+  let held = drag.resolve(half, width: 1440, sidebar: 280, down: false, pointer: nil)!
   require(held.width(in: 1440) < 400, "hold until persisted")
-  let settled = drag.constrain(half, width: 1440, pointerX: nil, now: 2)
-  require(settled == half, "released divider")
+  let settled = drag.resolve(WebSplit(0.9)!, width: 1440, sidebar: 280, down: false, pointer: nil)
+  require(settled == WebSplit(0.9), "released divider")
   art.show(wide, name, .webpage, split: half)
   require(
     art.hideCount == hides && art.decodes == decodes && art.panel.windowNumber == id,
@@ -157,6 +263,7 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
   art.show(wide, name, .standard)
   require(art.trim.frame.size == wide.rect.size, "restore full clip after webpage")
   art.show(wide, name, .webpage, split: half)
+  navigationTests(name)
   menu.menu.performActionForItem(at: 0)
   require(!art.visible, "remove in reading mode")
   note("PASS split web mask, 20 pixel checks, drag, switch and restore " + name)
