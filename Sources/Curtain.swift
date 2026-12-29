@@ -76,7 +76,57 @@ struct Target {
   // document or the agents panel open. There is no saved web split then.
   // Restrict this exception to measured transparent shells, not all small
   // foreground windows. Both boxes are in WindowServer coordinates.
+  // Browser previews fit either the long or short side into a frame.
+  // A portrait preview has a fixed height and content-dependent width.
+  static func portrait(_ shell: CGRect, over box: CGRect) -> Bool {
+    let compact = abs(shell.height - 532) <= 2 && (240...531).contains(shell.width)
+    let large = abs(shell.height - 892) <= 2 && (320...891).contains(shell.width)
+    return (compact || large) && (-32...16).contains(shell.minY - box.minY)
+      && shell.minX + 66 >= box.minX && shell.maxX - 66 <= box.maxX + 24
+      && shell.intersection(box).height >= min(box.height * 0.6, shell.height * 0.5)
+  }
+
+  // Attached child windows cannot always be separated from their parent
+  // by a panel from another process. Only permit a foreground cutout if
+  // every overlapping window above this host is a recognized browser card.
+  // Use the same WindowServer snapshot as focus(), including sub-500pt rows.
+  static func miniCutout(_ pid: pid_t, host: Target, rows: [[String: Any]], height: CGFloat)
+    -> CGRect?
+  {
+    let box = CGRect(x:host.rect.minX, y:height-host.rect.maxY,
+                     width:host.rect.width,height:host.rect.height)
+    var combined = CGRect.null
+    var portraitCard = false
+    var frames = Set<Int>()
+    for row in rows {
+      guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.intValue else { continue }
+      if id == host.number {
+        guard portraitCard || frames.count >= 2, !combined.isNull else { return nil }
+        return combined.intersection(CGRect(origin:.zero,size:box.size))
+      }
+      guard let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+        owner != getpid(), (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+        ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.05,
+        let b = row[kCGWindowBounds as String] as? NSDictionary,
+        let r = CGRect(dictionaryRepresentation:b), r.intersects(box), r.width > 2, r.height > 2
+      else { continue }
+      let vertical = portrait(r, over:box)
+      guard owner == pid, r.width < box.width,
+        vertical || chatPreview(r, over:box) else { return nil }
+      frames.insert(id)
+      portraitCard = portraitCard || vertical
+      // The window includes a transparent shadow. Leave a small extra
+      // margin around the visible card, in host-local bottom-left units.
+      let card = r.insetBy(dx:60,dy:60)
+      let local = CGRect(x:card.minX-box.minX,y:box.maxY-card.maxY,
+                         width:card.width,height:card.height)
+      combined = combined.union(local)
+    }
+    return nil
+  }
+
   static func chatPreview(_ shell: CGRect, over box: CGRect) -> Bool {
+    if portrait(shell, over: box) { return true }
     let compact = abs(shell.width - 532) <= 2 && abs(shell.height - 360) <= 2
     // The preview grows vertically with its content. When folding, the
     // wide and narrow shells can both be between the divider and corner.
@@ -518,12 +568,23 @@ final class Tracker {
         sidebar: pane.sidebar, pointer: pointer, now: now, cursor: pressRole,
         windowOrigin: target.rect.origin)
       if result.waiting {
+        if wallpaper.miniActive && layout.leavingPreview(now: now) {
+          if wallpaper.webWallpaper {
+            // A stale chat snapshot can persist during expansion. Keep the
+            // low-density web style until the new arrangement is known.
+            wallpaper.show(target,palette,.webpage,split:pane.split)
+            styles.showContext(.webpage,canSplit:pane.split != nil)
+            return
+          }
+          wallpaper.endMini()
+          if wallpaper.holdWeb(target) { return }
+        }
         if layout.foldInProgress && wallpaper.holdWeb(target) {
           wallpaper.completeFold(target, split: mask.finishFold(size: target.rect.size, now: now))
           return
         }
         mask = SplitMask()
-        if layout.leavingPreview(now: now) && wallpaper.keepPreviewWeb(target) { return }
+        if layout.leavingPreview(now: now) && wallpaper.holdWeb(target) { return }
         wallpaper.suspend()
         return
       }
@@ -571,7 +632,12 @@ final class Tracker {
         lastFrame = host.rect
         layout.coveredByPreview(now: now, down: down || pointer != nil)
         pauseInput(keepFold: layout.foldInProgress)
-        wallpaper.underPreview(host, rows: rows, height: h, webActive: webActive)
+        if let hole = Target.miniCutout(a.processIdentifier, host:host, rows:rows, height:h) {
+          wallpaper.showMini(host, palette, mode, split:pane.split, hole:hole)
+          styles.showContext(mode,canSplit:pane.split != nil,mini:true)
+        } else {
+          wallpaper.underPreview(host, rows: rows, height: h, webActive: webActive)
+        }
         if layout.foldInProgress && wallpaper.parked {
           wallpaper.completeFold(host, split: mask.finishFold(size: host.rect.size, now: now))
         }
@@ -661,7 +727,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.10 existing=\(tracker.seen.count)")
+      note("ready v6.6.11 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

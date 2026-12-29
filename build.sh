@@ -10,7 +10,7 @@ codesign --force --sign - .build/WhaleCurtain
 codesign --verify --strict .build/WhaleCurtain
 echo '构建完成 · .build/WhaleCurtain'
 if [[ "${1:-}" == "--test" ]]; then
-    for suite in HostSelection PreviewTransition Popup Window Cross; do
+    for suite in HostSelection PreviewTransition Mini Popup Window Cross; do
         xcrun swiftc -O -D FIXTURE "${core[@]}" "Tests/$suite/main.swift" -o ".build/$suite"
         "$PWD/.build/$suite" | tee ".build/$suite.log"
     done

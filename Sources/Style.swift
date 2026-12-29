@@ -52,13 +52,19 @@ final class StyleMenu: NSObject {
   }
   private var context: Pane = .standard
   private var canSplit = false
-  func showContext(_ mode: Pane, canSplit: Bool = false) {
-    guard context != mode || self.canSplit != canSplit else { return }
+  private var mini = false
+  func showContext(_ mode: Pane, canSplit: Bool = false, mini: Bool = false) {
+    guard context != mode || self.canSplit != canSplit || self.mini != mini else { return }
+    self.mini = mini
     context = mode
     self.canSplit = canSplit
     updateFootnote()
   }
   private func updateFootnote() {
+    if mini {
+      footnote.title = "浏览器小窗 · 小窗保持原色"
+      return
+    }
     switch context {
     case .webpage:
       if webWallpaper {

@@ -35,6 +35,10 @@ final class Wallpaper {
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let art = CALayer(), wash = CAGradientLayer(), density = CAGradientLayer(),
     trim = CAGradientLayer()
+  private let canvas = CALayer()
+  private let exclusion = CAShapeLayer()
+  private var cutout: CGRect?
+  var miniActive: Bool { cutout != nil }
   var last: Int?
   var clip: String = ""
   private(set) var modeShown = Pane.standard
@@ -92,6 +96,8 @@ final class Wallpaper {
   private func updateFrame(_ w: Target) {
     if panel.frame != w.rect { panel.setFrame(w.rect, display: false) }
     var b = panel.contentView!.bounds
+    canvas.frame = b
+    if let hole = cutout { setMiniMask(hole, bounds:b) }
     if !webWallpaper, let split = webSplit {
       b.size.width = split.width(in: b.width)
       // The root mask clips the tint and the image together. Keep the same
@@ -218,8 +224,11 @@ final class Wallpaper {
     let root = view.layer!
     root.masksToBounds = true
     root.cornerCurve = .continuous
-    root.addSublayer(wash)
-    root.addSublayer(art)
+    root.addSublayer(canvas)
+    canvas.addSublayer(wash)
+    canvas.addSublayer(art)
+    exclusion.fillRule = .evenOdd
+    exclusion.fillColor = NSColor.black.cgColor
     root.mask = trim
     art.contentsGravity = .resize
     art.minificationFilter = .trilinear
@@ -243,12 +252,51 @@ final class Wallpaper {
     CATransaction.commit()
     CATransaction.flush()
   }
-  func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil) {
+  private func setMiniMask(_ hole: CGRect, bounds: CGRect) {
+    let path = CGMutablePath()
+    path.addRect(bounds)
+    path.addRect(hole.intersection(bounds))
+    exclusion.frame = bounds
+    exclusion.path = path
+    canvas.mask = exclusion
+  }
+  func endMini() {
+    guard miniActive else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    cutout = nil
+    canvas.mask = nil
+    note("browser mini mask cleared")
+    CATransaction.commit()
+  }
+  // Keep the full-size artwork on its original host, and cut the browser
+  // out of both the image and wash. No ordering between child windows.
+  func showMini(_ host: Target, _ name: String, _ mode: Pane, split: WebSplit?, hole: CGRect) {
+    guard !hole.isEmpty, !hole.isNull else { return hide() }
+    let held = last == host.number && modeShown == .webpage ? webSplit : nil
+    let safe = mode == .webpage ? (held ?? split) : nil
+    let active = miniActive
+    show(host,name,mode,split:safe,excluding:hole)
+    if !active && miniActive && visible && last == host.number && trim.opacity == 1 {
+      note("browser mini mask active on host")
+    }
+  }
+  func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil,
+            excluding hole: CGRect? = nil) {
     guard allowed(mode, split) else { return hide() }
     guard
       !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     else { return hide() }
+    if let hole = hole {
+      if cutout != hole || panel.frame != w.rect {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cutout = hole
+        setMiniMask(hole,bounds:CGRect(origin:.zero,size:w.rect.size))
+        CATransaction.commit()
+      }
+    } else { endMini() }
     resume()
     paint(w, name, mode, mode == .webpage ? split : nil)
     restoreOpacity()
@@ -273,6 +321,7 @@ final class Wallpaper {
     !webWallpaper && keepPreviewWeb(host)
   }
   func underPreview(_ host: Target, rows: [[String: Any]], height: CGFloat, webActive: Bool) {
+    endMini()
     guard visible else { return }
     guard last == host.number, !webActive || modeShown == .webpage,
       parkChecked(host, rows: rows, height: height) else { return hide() }
@@ -381,6 +430,7 @@ final class Wallpaper {
     last = w.number
   }
   func hide() {
+    endMini()
     if visible {
       hideCount += 1
       panel.orderOut(nil)
