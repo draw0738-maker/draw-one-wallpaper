@@ -226,7 +226,9 @@ DispatchQueue.main.async {
             }
           }
           verify(helper.ask("main") == hostID, "dismissed to same host")
-          verify(Target.foreground(pid)?.number == hostID, "wrong resume host")
+          let restored = snapshot(helper, action:"main",front:hostID,host:hostID,
+                                  rect:host.rect,height:height)
+          verify(Target.front(pid,restored,height:height)?.number == hostID, "wrong resume host")
           art.show(host, clip, start, split: start == .webpage ? split : nil)
           if shown { verify(art.visible && !art.parked && art.hideCount == count, "resume") }
           cycles += 1

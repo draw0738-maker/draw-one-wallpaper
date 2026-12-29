@@ -31,6 +31,20 @@ func browserSize(_ large: Bool) -> CGSize {
   return CGSize(width: content * 0.75 + 132, height: content + 132)
 }
 
+// Vary the viewport aspect ratio, horizontal position and size as one
+// linked child pair travels from an internal divider to the top corner.
+func geometry(_ action: String) -> (CGFloat, CGFloat, CGFloat) {
+  switch action {
+  case "square": return (548, 548, -256)
+  case "right": return (548, 548, 36)
+  case "wide": return (964, 600, -80)
+  case "landscape": return (612, 402, 36)
+  default:
+    let large = action == "expand"
+    return (browserSize(large).width, browserSize(large).height, large ? -160 : 0)
+  }
+}
+
 func child() {
   let screen = NSScreen.screens.max { $0.visibleFrame.width < $1.visibleFrame.width }!.visibleFrame
   let box = CGRect(
@@ -49,10 +63,7 @@ func child() {
       content.orderOut(nil)
       host.orderFrontRegardless()
     } else {
-      let wide = cmd == "expand"
-      let width: CGFloat = browserSize(wide).width
-      let height: CGFloat = browserSize(wide).height
-      let dx: CGFloat = wide ? -160 : 0
+      let (width, height, dx) = geometry(cmd)
       let card = CGRect(
         x: box.maxX + dx - width, y: box.maxY - height, width: width, height: height)
       shell.setFrame(card, display: true)
@@ -150,7 +161,7 @@ DispatchQueue.main.async {
         art.show(host, name, .webpage, split: split)
         sync()
         let hides = art.hideCount
-        for action in ["compact", "expand", "compact"] {
+        for action in ["compact", "expand", "compact", "square", "wide", "landscape", "right"] {
           verify(helper.ask(action) == id, "host changed")
           let rows = Target.onScreen()
           let ourRows = rows.filter {
@@ -164,15 +175,31 @@ DispatchQueue.main.async {
             note("FAIL preview host or exclusion " + action)
             exit(1)
           }
-          let expanded = action == "expand"
-          let width: CGFloat = browserSize(expanded).width
-          let cardHeight: CGFloat = browserSize(expanded).height
+          let (width, cardHeight, dx) = geometry(action)
           let expected = CGRect(
-            x: host.rect.width + (expanded ? -160 : 0) - width + 66,
+            x: host.rect.width + dx - width + 66,
             y: host.rect.height - cardHeight + 66, width: width - 132, height: cardHeight - 132
           )
           .intersection(CGRect(origin: .zero, size: host.rect.size))
           verify(hole.contains(expected), "card extends beyond mask")
+          if action == "square" {
+            let children = ourRows.filter {
+              ($0[kCGWindowNumber as String] as? NSNumber)?.intValue != id
+            }
+            let parent = ourRows.filter {
+              ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == id
+            }
+            verify(children.count == 2 && parent.count == 1, "invalid pair")
+            var unrelated = children[0]
+            unrelated[kCGWindowOwnerPID as String] = NSNumber(value: -1)
+            let unpaired = [[children[0]], [children[0],children[0]], [unrelated,children[1]]]
+            for invalid in unpaired {
+              verify(Target.miniCutout(pid, host: host, rows: invalid + parent, height: height) == nil,
+                     "allowed an unpaired or foreign window")
+            }
+            let fresh = Target.focus(pid, rows, height: height)
+            verify(fresh.previewHost?.number == id && fresh.main == nil, "wrong initial target")
+          }
           let mode: Pane = (through || style == .illustration) ? .webpage : .standard
           art.suspend()
           for _ in 0..<12 {
@@ -205,8 +232,8 @@ DispatchQueue.main.async {
   }
   art.hide()
   helper.stop()
-  verify(frames == 288 && restored == 8 && parkedPixels == 24, "coverage")
-  note("PASS attached browser: 288 held frames, 24 mask pixel checks, 8 restores")
+  verify(frames == 672 && restored == 8 && parkedPixels == 56, "coverage")
+  note("PASS attached browser: 672 held frames, 56 mask pixel checks, 8 restores")
   exit(0)
 }
 app.run()

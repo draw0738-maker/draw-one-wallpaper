@@ -86,6 +86,34 @@ struct Target {
       && shell.intersection(box).height >= min(box.height * 0.6, shell.height * 0.5)
   }
 
+  // A controlled browser uses two different windows with matching bounds.
+  // During collapse both move across the host and resize with the page.
+  // Check the complete stack before trusting a size-independent pair.
+  private static func pairedCard(
+    _ pid: pid_t, over box: CGRect, host: Int, rows: [[String: Any]]
+  ) -> CGRect? {
+    var first: CGRect?
+    var ids = Set<Int>()
+    for row in rows {
+      guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.intValue else { continue }
+      if id == host { return ids.count == 2 ? first : nil }
+      guard let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+        owner != getpid(), (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+        ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.05,
+        let data = row[kCGWindowBounds as String] as? NSDictionary,
+        let r = CGRect(dictionaryRepresentation:data), r.width > 2, r.height > 2,
+        r.intersects(box)
+      else { continue }
+      guard owner == pid, r.width >= 224, r.height >= 224, r.width < box.width,
+        abs(r.minY - box.minY) <= 32, r.minX + 66 >= box.minX, r.maxX - 66 <= box.maxX,
+        r.intersection(box).height >= min(box.height * 0.6, r.height * 0.5),
+        first == nil || first == r, ids.insert(id).inserted
+      else { return nil }
+      first = r
+    }
+    return nil
+  }
+
   // Attached child windows cannot always be separated from their parent
   // by a panel from another process. Only permit a foreground cutout if
   // every overlapping window above this host is a recognized browser card.
@@ -95,6 +123,16 @@ struct Target {
   {
     let box = CGRect(x:host.rect.minX, y:height-host.rect.maxY,
                      width:host.rect.width,height:host.rect.height)
+    func localCard(_ r: CGRect) -> CGRect {
+      // Exclude the visible card plus a small margin, not its transparent shadow.
+      let card = r.insetBy(dx:60,dy:60)
+      return CGRect(x:card.minX-box.minX,y:box.maxY-card.maxY,
+                    width:card.width,height:card.height)
+    }
+    let bounds = CGRect(origin:.zero,size:box.size)
+    if let pair = pairedCard(pid, over:box, host:host.number, rows:rows) {
+      return localCard(pair).intersection(bounds)
+    }
     var combined = CGRect.null
     var portraitCard = false
     var frames = Set<Int>()
@@ -102,7 +140,7 @@ struct Target {
       guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.intValue else { continue }
       if id == host.number {
         guard portraitCard || frames.count >= 2, !combined.isNull else { return nil }
-        return combined.intersection(CGRect(origin:.zero,size:box.size))
+        return combined.intersection(bounds)
       }
       guard let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
         owner != getpid(), (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
@@ -115,12 +153,7 @@ struct Target {
         vertical || chatPreview(r, over:box) else { return nil }
       frames.insert(id)
       portraitCard = portraitCard || vertical
-      // The window includes a transparent shadow. Leave a small extra
-      // margin around the visible card, in host-local bottom-left units.
-      let card = r.insetBy(dx:60,dy:60)
-      let local = CGRect(x:card.minX-box.minX,y:box.maxY-card.maxY,
-                         width:card.width,height:card.height)
-      combined = combined.union(local)
+      combined = combined.union(localCard(r))
     }
     return nil
   }
@@ -160,6 +193,10 @@ struct Target {
           guard let host = find(pid, nil, [behind], height: height) else { continue }
           let box = CGRect(x: host.rect.minX, y: height - host.rect.maxY,
                            width: host.rect.width, height: host.rect.height)
+          if rect.width < box.width,
+            pairedCard(pid, over:box, host:host.number, rows:rows) == rect {
+            return (nil,host)
+          }
           // Only count the footprint on the host. Transparent margins can
           // make the shell taller than a small main window. An equally sized
           // window or a separate editor on a second display remains eligible.
@@ -727,7 +764,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.11 existing=\(tracker.seen.count)")
+      note("ready v6.6.11-r2 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
