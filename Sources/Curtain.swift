@@ -227,6 +227,31 @@ struct Target {
     return find(pid, number, rows, height: CGDisplayBounds(CGMainDisplayID()).height)
   }
 }
+// Activation, the active flag and the new front-to-back order need not
+// arrive on the same run-loop turn. A short, PID-bound retry window takes
+// priority over the parked cadence. A return never grants drawing rights.
+struct ReturnCadence {
+  private var pid: pid_t?
+  private var began = 0.0
+  static func overview(_ next: Target, relativeTo previous: Target?) -> Bool {
+    guard let previous = previous, previous.number == next.number,
+      previous.rect.intersects(next.rect), previous.rect.width > 0, previous.rect.height > 0
+    else { return false }
+    let x = next.rect.width / previous.rect.width
+    let y = next.rect.height / previous.rect.height
+    return x >= 0.18 && x < 0.995 && abs(x-y) <= 0.006
+  }
+  mutating func begin(_ id: pid_t, now: Double) {
+    pid = id
+    began = now
+  }
+  mutating func cancel() { pid = nil }
+  func delay(_ id: pid_t, now: Double) -> TimeInterval? {
+    let elapsed = now - began
+    guard id == pid, elapsed >= 0, elapsed < 0.48 else { return nil }
+    return elapsed < 0.065 ? 1.0 / 120 : 1.0 / 60
+  }
+}
 struct HostHandoff {
   private var candidate: Int?
   private var since: Double = 0
@@ -467,6 +492,9 @@ final class Tracker {
     let pane = PaneReader()
     let styles = StyleMenu(directory: base)
     var timer: Timer?
+    var returning = ReturnCadence()
+    var settledHost: Target?
+    var frontObserver: NSKeyValueObservation?
     var current: NSRunningApplication?
     var skin = false
     var lastPalette: Double = 0
@@ -536,7 +564,14 @@ final class Tracker {
         next = CGPoint(x: point.x - target.rect.minX, y: target.rect.maxY - point.y)
       }
       guard next != pointer else { return }
+      let button = next ?? pointer
+      let releasing = pointer != nil && next == nil
       pointer = next
+      if let button = button, PaneGuard.rightButton(button, width: target.rect.width) {
+        quickUntil = now + 0.40
+        if releasing { refresh(); return }
+        schedule()
+      }
       draw(target, mode: activeMode, now: now)
     }
     func watchInput(_ target: Target, _ mode: Pane) {
@@ -565,21 +600,28 @@ final class Tracker {
       webActive = false
       pauseInput()
     }
+    func reactivate(_ a: NSRunningApplication) {
+      guard current?.processIdentifier == a.processIdentifier,
+        !a.isTerminated, !skin, tracker.intro == nil else { return }
+      returning.begin(a.processIdentifier, now: uptimeNow())
+      if a.isActive && !a.isHidden { refresh() } else { schedule() }
+    }
     func schedule() {
       timer?.invalidate()
-      guard let a = current, !a.isTerminated, !a.isHidden, !skin, tracker.intro == nil,
-        a.isActive || wallpaper.visible
+      let now = uptimeNow()
+      let retry = current.flatMap { returning.delay($0.processIdentifier, now: now) }
+      guard let a = current, !a.isTerminated, !skin, tracker.intro == nil,
+        retry != nil || (!a.isHidden && (a.isActive || wallpaper.visible))
       else {
         timer = nil
         return
       }
-      let quick = uptimeNow() < quickUntil
-      let interval: TimeInterval =
-        background
-        ? 0.22 : (quick ? 1.0 / 60 : (webActive ? (wallpaper.visible ? 0.032 : 0.10) : 0.07))
+      let quick = now < quickUntil
+      let interval: TimeInterval = retry ?? (background
+        ? 0.22 : (quick ? 1.0 / 60 : (webActive ? (wallpaper.visible ? 0.032 : 0.10) : 0.07)))
       let t = Timer(timeInterval: interval, repeats: false) { [weak self] _ in self?.refresh() }
       timer = t
-      t.tolerance = interval * 0.08
+      t.tolerance = retry == nil ? interval * 0.08 : 0
       RunLoop.main.add(t, forMode: .common)
     }
     func track(_ a: NSRunningApplication) {
@@ -587,6 +629,29 @@ final class Tracker {
         return
       }
       refresh()
+    }
+    func seedBackground(_ a: NSRunningApplication) {
+      guard !a.isActive, !a.isHidden, !a.isTerminated, !skin, tracker.intro == nil,
+            !wallpaper.visible else { return }
+      let pid = a.processIdentifier
+      let h = CGDisplayBounds(CGMainDisplayID()).height
+      let rows = Target.onScreen()
+      let own = rows.filter {
+        ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+          && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+      }
+      // A detached popup, second editor or hidden host is ambiguous.
+      guard own.count == 1, let host = Target.find(pid, nil, own, height:h) else { return }
+      let mode = pane.current()
+      if wallpaper.seed(host, palette, mode, split:pane.split, height:h) {
+        settledHost = host
+        trackedWindow = host.number
+        lastFrame = host.rect
+        background = true
+        styles.showContext(mode, canSplit:(pane.split?.width(in:host.rect.width) ?? 0) > 0,
+                           agents:pane.agents)
+        note("background wallpaper seated")
+      }
     }
     func park(_ a: NSRunningApplication) {
       pauseInput()
@@ -600,16 +665,27 @@ final class Tracker {
       background = true
     }
     func draw(_ target: Target, mode: Pane, now: Double) {
+      let wasToggling = layout.togglingRight
       let result = layout.resolve(
         mode, split: pane.split, width: target.rect.width,
         sidebar: pane.sidebar, pointer: pointer, now: now, cursor: pressRole,
-        windowOrigin: target.rect.origin)
+        windowOrigin: target.rect.origin, confirmedClosed: pane.confirmedClosed)
       if result.waiting {
+        if layout.togglingRight && wallpaper.last == target.number {
+          if wallpaper.webWallpaper {
+            // Use the light layer while the panel opens instead of blanking
+            // the window and fading it in again after the settings write.
+            wallpaper.show(target, palette, .webpage, split: pane.split)
+            styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents)
+            return
+          }
+          if wallpaper.holdWeb(target) { return }
+        }
         // Toolbar clicks may precede the first preview row or the saved split.
         // There is no divider to wait for on an already tinted web surface.
         if wallpaper.webWallpaper && wallpaper.last == target.number && wallpaper.modeShown == .webpage {
           wallpaper.show(target, palette, .webpage, split: pane.split)
-          styles.showContext(.webpage,canSplit:pane.split != nil)
+          styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents)
           return
         }
         if wallpaper.miniActive && layout.leavingPreview(now: now) {
@@ -625,19 +701,25 @@ final class Tracker {
         wallpaper.suspend()
         return
       }
-      styles.showContext(mode, canSplit: result.split != nil)
+      styles.showContext(mode, canSplit: (result.split?.width(in: target.rect.width) ?? 0) > 0,
+                         agents: pane.agents)
       let clip = mask.render(result.split, size: target.rect.size, now: now,
         enabled: mode == .webpage && !wallpaper.webWallpaper && wallpaper.style == .illustration,
         dragging: layout.dragging)
       if mask.catchingUp { quickUntil = now + 0.14 }
-      wallpaper.show(target, palette, mode, split: clip)
+      wallpaper.show(target, palette, mode, split: clip, immediate: wasToggling)
     }
     func refresh() {
-      guard let a = current, !a.isTerminated, !a.isHidden, !skin, tracker.intro == nil else {
+      guard let a = current, !a.isTerminated, !skin, tracker.intro == nil else {
+        returning.cancel()
         return stopPaper()
       }
       defer { schedule() }
-      guard a.isActive else { return park(a) }
+      guard !a.isHidden else { return stopPaper() }
+      guard a.isActive else {
+        if !background || returning.delay(a.processIdentifier, now:uptimeNow()) == nil { park(a) }
+        return
+      }
       let mode = pane.current()
       webActive = mode == .webpage
       let now = uptimeNow()
@@ -649,6 +731,12 @@ final class Tracker {
       let h = CGDisplayBounds(CGMainDisplayID()).height
       let focus = Target.focus(
         a.processIdentifier, rows, height: h, retaining: trackedWindow)
+      let recent = returning.delay(a.processIdentifier, now: now) != nil
+      let inOverview = recent && (focus.main.map {
+        ReturnCadence.overview($0, relativeTo: settledHost)
+      } ?? false)
+      wallpaper.followOverview(inOverview)
+      if !recent, let target = focus.main { settledHost = target }
       // If the main row disappears for one snapshot, do not reset its
       // divider state or paint a preview as a new standalone editor.
       if handoff.deferSwitch(focus.main, from: trackedWindow, frame: lastFrame, now: now) {
@@ -722,6 +810,8 @@ final class Tracker {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
         a.processIdentifier == current?.processIdentifier
       else { return }
+      returning.cancel()
+      wallpaper.followOverview(false)
       pauseInput()
       if n.name == NSWorkspace.didHideApplicationNotification || a.isHidden {
         stopPaper()
@@ -732,7 +822,13 @@ final class Tracker {
       if tracker.intro?.first != nil { tracker.intro?.close("hidden") }
     }
     @objc func changeSpace(_ n: Notification) {
-      if let a = current, a.isActive, !a.isHidden { refresh() } else { stopPaper() }
+      guard let a = current, !a.isTerminated, !a.isHidden else { return stopPaper() }
+      if a.isActive { reactivate(a) }
+      else {
+        stopPaper()
+        // A space switch can be reported before its activation.
+        if ws.frontmostApplication?.processIdentifier == a.processIdentifier { reactivate(a) }
+      }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
       wallpaper.webWallpaper = styles.webWallpaper
@@ -742,6 +838,17 @@ final class Tracker {
         self.wallpaper.webWallpaper = self.styles.webWallpaper
         self.wallpaper.style = style
         if let a = self.current { self.track(a) }
+      }
+      // NSWorkspace can publish the frontmost PID before didActivate.
+      // Re-read it on the main loop and discard stale callbacks.
+      frontObserver = ws.observe(\.frontmostApplication, options: [.new]) { [weak self] _, event in
+        guard let application = event.newValue ?? nil else { return }
+        let pid = application.processIdentifier
+        DispatchQueue.main.async { [weak self] in
+          guard let self = self, let a = self.current, a.processIdentifier == pid,
+            self.ws.frontmostApplication?.processIdentifier == pid else { return }
+          self.reactivate(a)
+        }
       }
       let nc = ws.notificationCenter
       nc.addObserver(
@@ -769,10 +876,16 @@ final class Tracker {
         tracker.seen.insert(a.processIdentifier)
         current = a
         skin = themed(a.processIdentifier)
-        track(a)
+        if !skin && (!a.isActive || a.isHidden) {
+          palette = Palette.current()
+          lastPalette = uptimeNow()
+          wallpaper.prepare(palette)
+          seedBackground(a)
+        }
+        if !a.isActive && !a.isHidden { schedule() } else { reactivate(a) }
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.11-r3 existing=\(tracker.seen.count)")
+      note("ready v6.6.11-r4b existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -780,9 +893,11 @@ final class Tracker {
       else { return }
       let pid = a.processIdentifier
       if tracker.seen.contains(pid) {
-        if current?.processIdentifier == pid { track(a) }
+        if current?.processIdentifier == pid { reactivate(a) }
         return
       }
+      returning.cancel()
+      settledHost = nil
       stopPaper()
       trackedWindow = nil
       current = a
@@ -825,6 +940,8 @@ final class Tracker {
         a.bundleIdentifier == host
       {
         if current?.processIdentifier == a.processIdentifier {
+          returning.cancel()
+          settledHost = nil
           stopPaper()
           current = nil
           styles.display(false)

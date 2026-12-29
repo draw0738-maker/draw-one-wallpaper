@@ -117,7 +117,7 @@ def main():
             rich = preference.is_file() and preference.read_bytes().strip() == b"illustration"
             print("聊天壁纸", "插画版" if rich else "阅读版")
             web = base / "web-wallpaper"
-            print("内置网页透出壁纸", "开启" if web.is_file() and web.read_bytes() == b"on\n" else "关闭")
+            print("网页与子智能体透出壁纸", "开启" if web.is_file() and web.read_bytes() == b"on\n" else "关闭")
         return
     if action == "uninstall":
         if loaded():
@@ -161,7 +161,7 @@ def main():
         started = True
         log = base / "events.log"
         for _ in range(80):
-            if log.exists() and "ready v6.6.11-r3" in log.read_text() and loaded():
+            if log.exists() and "ready v6.6.11-r4b" in log.read_text() and loaded():
                 print("已安装。完全退出 Codex 后，从原图标打开。点菜单栏波浪图标可切换阅读版和插画版。")
                 return
             time.sleep(0.2)

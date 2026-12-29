@@ -21,7 +21,7 @@ final class StyleMenu: NSObject {
   private let file: URL
   private let webFile: URL
   private let webItem = NSMenuItem(
-    title: "内置网页透出壁纸", action: #selector(toggleWeb), keyEquivalent: "")
+    title: "网页与子智能体透出壁纸", action: #selector(toggleWeb), keyEquivalent: "")
   private(set) var webWallpaper: Bool
   private(set) var selection: WallpaperStyle
   var onChange: ((WallpaperStyle) -> Void)?
@@ -42,7 +42,7 @@ final class StyleMenu: NSObject {
     }
     menu.addItem(.separator())
     webItem.target = self
-    webItem.toolTip = "勾选后整窗显示淡壁纸，取消勾选恢复网页原色"
+    webItem.toolTip = "勾选后整窗显示淡壁纸，取消后网页与子智能体面板保持原色"
     menu.addItem(webItem)
     menu.addItem(.separator())
     footnote.isEnabled = false
@@ -53,9 +53,11 @@ final class StyleMenu: NSObject {
   private var context: Pane = .standard
   private var canSplit = false
   private var mini = false
-  func showContext(_ mode: Pane, canSplit: Bool = false, mini: Bool = false) {
-    guard context != mode || self.canSplit != canSplit || self.mini != mini else { return }
+  private var agents = false
+  func showContext(_ mode: Pane, canSplit: Bool = false, mini: Bool = false, agents: Bool = false) {
+    guard context != mode || self.canSplit != canSplit || self.mini != mini || self.agents != agents else { return }
     self.mini = mini
+    self.agents = agents
     context = mode
     self.canSplit = canSplit
     updateFootnote()
@@ -67,12 +69,13 @@ final class StyleMenu: NSObject {
     }
     switch context {
     case .webpage:
+      let label = agents ? "子智能体" : "网页"
       if webWallpaper {
-        footnote.title = "网页 · 整窗淡壁纸"
+        footnote.title = label + " · 整窗淡壁纸"
         return
       }
-      footnote.title =
-        !canSplit ? "网页 · 已隐藏壁纸" : (selection == .illustration ? "网页原色 · 左侧显示插画" : "网页原色 · 左侧纯色")
+      footnote.title = !canSplit ? label + " · 已隐藏壁纸" :
+        label + "原色 · " + (selection == .illustration ? "左侧显示插画" : "左侧纯色")
     case .reading: footnote.title = "文档 · 壁纸自动减淡"
     case .start: footnote.title = "新标签页 · 壁纸已开启"
     case .standard: footnote.title = "聊天 · 壁纸已开启"

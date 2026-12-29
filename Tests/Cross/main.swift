@@ -87,6 +87,27 @@ DispatchQueue.main.async {
   let h = CGDisplayBounds(CGMainDisplayID()).height
   var covered = 0
   var previousCover: Int?
+  do {
+    let id = host.ask("front")
+    let cover = other.ask("front")
+    let blocked = orderedRows(front:cover, back:id)
+    guard let target = Target.find(pid, id, blocked, height:h) else { note("FAIL no seed host"); exit(1) }
+    check(art.seed(target,"Day",.reading,split:nil,height:h),"no background preposition")
+    let after = Target.onScreen()
+    check(art.parked && art.visible && art.panel.level == .normal, "seed level")
+    check(Target.seated(art.panel.windowNumber,target,after,height:h) &&
+          Target.front(pid, after, height:h) == nil, "seed escaped cover")
+    check(host.ask("front") == id, "seed host changed")
+    let front = orderedRows(front:id, back:cover)
+    guard let restored = Target.front(pid,front,height:h) else { note("FAIL return hidden"); exit(1) }
+    art.show(restored,"Day",.reading)
+    check(!art.parked && art.hideCount == 0 && art.trim.opacity == 1 &&
+          art.trim.animation(forKey:"return") == nil,"unexpected seed fade")
+    art.hide()
+    previousCover = cover
+  }
+  note("PASS cold seat behind foreground cover and direct return")
+  let initialHides = art.hideCount
   for i in 0..<20 {
     let id = host.ask("front")
     if let cover = previousCover { _ = orderedRows(front: id, back: cover) }
@@ -133,7 +154,7 @@ DispatchQueue.main.async {
         check(art.parkChecked(r, rows: order, height: h) && art.parked, "stack during resize")
       }
       check(
-        art.visible && art.panel.frame == r.rect && art.hideCount == 0, "resize or switch flash")
+        art.visible && art.panel.frame == r.rect && art.hideCount == initialHides, "resize or switch flash")
     }
   }
   check(covered == 20, "expected 20 obscured and 100 foreground resizes")

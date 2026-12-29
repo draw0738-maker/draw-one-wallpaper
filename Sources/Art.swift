@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import ImageIO
 
 #if FIXTURE
   let media = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
@@ -77,15 +78,25 @@ final class Wallpaper {
   // right margin and cache each pigment plate on its first use.
   private enum Plate { case source, ink, soft }
   private var plates = [Plate: CGImage]()
+  private var cachedName: String?
+  // Preparing an inactive client's first frame must not unpark or order a window.
+  func prepare(_ name: String) {
+    _ = plate(name, soft: false, vivid: name == "Day" && style == .illustration)
+  }
   private(set) var decodes = 0
   private func plate(_ name: String, soft: Bool, vivid: Bool) -> CGImage? {
     let key: Plate = vivid ? .source : (soft && name == "Day" ? .soft : .ink)
-    if name != clip { plates.removeAll(keepingCapacity: true) }
+    if name != cachedName {
+      cachedName = name
+      plates.removeAll(keepingCapacity: true)
+    }
     if let hit = plates[key] { return hit }
     if plates[.source] == nil {
       guard
-        let img = NSImage(contentsOf: media.appendingPathComponent(name + ".png"))?.cgImage(
-          forProposedRect: nil, context: nil, hints: nil)
+        let src = CGImageSourceCreateWithURL(media.appendingPathComponent(name + ".png") as CFURL, nil),
+        let img = CGImageSourceCreateImageAtIndex(src, 0, [
+          kCGImageSourceShouldCacheImmediately: true
+        ] as CFDictionary)
       else { return nil }
       plates[.source] = img
       decodes += 1
@@ -149,23 +160,25 @@ final class Wallpaper {
         }
         return
       }
+      // Protect an 820 pt centered column, including a 360 pt sidebar.
+      // In a narrow window keep the saturated accent in the outer margin.
+      let edge = min(1 - 24 / b.width, 0.5 + 592 / b.width)
+      let blend = min(0.085, (1 - edge) * 0.65)
       if modeShown == .start {
-        // A blank workspace has room for art, but keep the tab strip,
-        // center controls and left chat at lower density.
+        // Keep the strong artwork beyond the new-tab controls, too.
         let space = min(1, max(0, (b.width - 760) / 680))
         let peak = clip == "Day" ? 0.43 + space * 0.35 : 0.34 + space * 0.19
         let levels: [CGFloat] =
           clip == "Day"
-          ? [0.067, 0.055, 0.10, 0.20, 0.32, peak, peak + 0.03]
-          : [0.10, 0.075, 0.095, 0.18, 0.25, peak, peak + 0.025]
+          ? [0.067, 0.055, 0.10, 0.16, 0.21, peak, peak + 0.03]
+          : [0.10, 0.075, 0.095, 0.155, 0.19, peak, peak + 0.025]
         density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
-        density.locations = [0, 0.26, 0.46, 0.59, 0.72, 0.91, 1]
+        density.locations = [0, 0.12, 0.26, max(0.4,edge-0.15),edge,edge+blend,1]
+          .map { NSNumber(value: Double($0)) }
         return
       }
       // Account for the sidebar and a centered chat column. Narrow windows
       // have less spare space, so keep the strong part close to the edge.
-      let edge = min(0.93, 0.5 + 510 / b.width)
-      let blend = min(0.085, (1 - edge) * 0.65)
       let room = min(1, max(0, (b.width - 1050) / 310))
       let edgeAlpha = clip == "Day" ? 0.40 + 0.48 * room : 0.32 + 0.23 * room
       let levels: [CGFloat] =
@@ -177,7 +190,42 @@ final class Wallpaper {
         .map { NSNumber(value: Double($0)) }
     }
   }
+  // Only while a verified foreground window expands out of the overview.
+  // AppKit otherwise scales a transient panel to zero independently of the
+  // host. The panel still follows the host bounds on every measured frame.
+  func followOverview(_ enabled: Bool) {
+    if panel.collectionBehavior.contains(.stationary) == enabled { return }
+    panel.collectionBehavior = [enabled ? .stationary : .transient,
+                                .ignoresCycle, .fullScreenAuxiliary, .moveToActiveSpace]
+  }
+  // When launched with an existing background client, put a transparent
+  // normal-level panel next to that host. Reveal only after validating order.
+  func seed(_ w: Target, _ name: String, _ mode: Pane, split: WebSplit?, height: CGFloat) -> Bool {
+    guard !visible, allowed(mode, split),
+      !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return false }
+    followOverview(false)
+    panel.level = .normal
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    trim.removeAnimation(forKey: "return")
+    trim.opacity = 0
+    paint(w, name, mode, mode == .webpage ? split : nil, behindCover: true)
+    CATransaction.commit()
+    guard visible else { return false }
+    CATransaction.flush()
+    let next = Target.onScreen()
+    guard Target.seated(panel.windowNumber, w, next, height:height) else {
+      hide()
+      return false
+    }
+    parked = true
+    restoreOpacity(immediate:true)
+    CATransaction.flush()
+    return true
+  }
   func park(_ w: Target, reanchor: Bool = false) {
+    followOverview(false)
     guard visible, last == w.number else { return hide() }
     if panel.frame != w.rect {
       CATransaction.begin()
@@ -291,8 +339,14 @@ final class Wallpaper {
   // pane snapshot reports chat. Only original-color mode needs an exclusion.
   func showMini(_ host: Target, _ name: String, _ mode: Pane, split: WebSplit?, hole: CGRect) {
     guard !hole.isEmpty, !hole.isNull else { return hide() }
+    // A larger right pane or a full-screen tab invalidates an old clip.
+    // Never reveal extra image based on a stale larger chat viewport.
     let held = last == host.number && modeShown == .webpage ? webSplit : nil
-    let safe = mode == .webpage ? (held ?? split) : nil
+    var safe = mode == .webpage ? split : nil
+    if let previous = held, let current = safe,
+      previous.width(in: host.rect.width) < current.width(in: host.rect.width) {
+      safe = previous
+    }
     let active = miniActive
     let oldHole = cutout
     mini = Mini(pane: mode, split: safe, hole: hole)
@@ -302,19 +356,26 @@ final class Wallpaper {
       note(canvas.mask == nil ? "browser mini continuous web layer" : "browser mini original colors")
     }
   }
-  func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil) {
+  func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil,
+            immediate: Bool = false) {
     endMini()
-    present(w, name, mode, split: split)
+    present(w, name, mode, split: split, immediate: immediate)
   }
-  private func present(_ w: Target, _ name: String, _ mode: Pane, split: WebSplit?) {
+  private func present(_ w: Target, _ name: String, _ mode: Pane, split: WebSplit?,
+                       immediate: Bool = false) {
     guard allowed(mode, split) else { return hide() }
     guard
       !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     else { return hide() }
-    resume()
+    // Update clipping before raising the existing panel. Publish the first
+    // safe return immediately, even if a navigation fade was interrupted.
+    let returning = immediate || parked || !visible
     paint(w, name, mode, mode == .webpage ? split : nil)
-    restoreOpacity()
+    guard visible else { return }
+    restoreOpacity(immediate: returning)
+    resume()
+    if returning { CATransaction.flush() }
   }
   // A known web layer is either clipped, or already using the user's
   // low-opacity through mode. Do not reveal ordinary chat over a webpage.
@@ -346,10 +407,10 @@ final class Wallpaper {
       restoreOpacity()
     }
   }
-  private func restoreOpacity() {
+  private func restoreOpacity(immediate: Bool = false) {
     // A navigation fade can still be running after a rapid toggle. The web
     // layer is already dimmed. It must never fade in again for each card.
-    if visible && webWallpaper && modeShown == .webpage {
+    if visible && (immediate || (webWallpaper && modeShown == .webpage)) {
       guard trim.opacity != 1 || trim.animation(forKey: "return") != nil else { return }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -370,7 +431,8 @@ final class Wallpaper {
       CATransaction.commit()
     }
   }
-  private func paint(_ w: Target, _ name: String, _ mode: Pane, _ split: WebSplit?) {
+  private func paint(_ w: Target, _ name: String, _ mode: Pane, _ split: WebSplit?,
+                     behindCover: Bool = false) {
     let gentle = mode == .start
     let through = mode == .webpage && webWallpaper
     if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode
@@ -439,17 +501,20 @@ final class Wallpaper {
             : gentle
               ? (day
                 ? [0.075, 0.05, 0.055, 0.095, 0.151, 0.175, 0.166]
-                : [0.11, 0.078, 0.092, 0.158, 0.246, 0.27, 0.25])
+                : [0.11, 0.078, 0.092, 0.143, 0.205, 0.215, 0.21])
               : day
                 ? [0.095, 0.072, 0.097, 0.114, 0.245, 0.30, 0.282]
-                : [0.11, 0.078, 0.092, 0.158, 0.243, 0.26, 0.24]
+                : [0.11, 0.078, 0.092, 0.143, 0.20, 0.214, 0.20]
         density.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
       }
     }
     updateFrame(w)
     let b = panel.contentView!.bounds
     #if !PREVIEW
-      if !visible { panel.orderFrontRegardless() }
+      if !visible {
+        if behindCover { panel.order(.above, relativeTo: w.number) }
+        else { panel.orderFrontRegardless() }
+      }
     #endif
     if !visible || last != w.number {
       note("wallpaper visible clip=\(name) size=\(Int(b.width))x\(Int(b.height))")
@@ -459,6 +524,7 @@ final class Wallpaper {
   }
   func hide() {
     endMini()
+    followOverview(false)
     if visible {
       hideCount += 1
       panel.orderOut(nil)

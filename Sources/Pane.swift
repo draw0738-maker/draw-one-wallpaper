@@ -295,6 +295,14 @@ struct PaneGuard {
       previewUntil = now + 0.85
     }
   }
+  // A confirmed right-panel toggle can finish before a generic navigation
+  // timeout. Do not apply this shortcut to sidebar navigation or a drag.
+  private var rightButtonFrom: Pane?
+  private var rightPressStarted = 0.0
+  var togglingRight: Bool { rightButtonFrom != nil }
+  static func rightButton(_ p: CGPoint, width: CGFloat) -> Bool {
+    (7...43).contains(width - p.x) && (5...41).contains(p.y)
+  }
   private var navigationHeld = false
   private var restoring = false
   private var closedAtRight = false
@@ -309,7 +317,8 @@ struct PaneGuard {
   }
   mutating func resolve(
     _ mode: Pane, split: WebSplit?, width: CGFloat, sidebar: CGFloat,
-    pointer: CGPoint?, now: Double, cursor: PointerRole = .unknown, windowOrigin: CGPoint = .zero
+    pointer: CGPoint?, now: Double, cursor: PointerRole = .unknown, windowOrigin: CGPoint = .zero,
+    confirmedClosed: Bool = false
   ) -> (waiting: Bool, split: WebSplit?) {
     let down = pointer != nil && !pressed
     pressed = pointer != nil
@@ -333,6 +342,7 @@ struct PaneGuard {
     // release (or a page change), so a move keeps the measured divider.
     var navigation = down ? pointer : nil
     if down, let p = pointer, p.y >= 0 && p.y <= 44 {
+      rightPressStarted = now
       titlePress = (p, windowOrigin, false, Self.sidebarButton.contains(p))
       navigation = nil
     }
@@ -340,8 +350,12 @@ struct PaneGuard {
       if windowOrigin != start.origin { start.moved = true }
       if let p = pointer, abs(p.x - start.point.x) > 5 || abs(p.y - start.point.y) > 5 {
         start.toggle = false
+        if Self.rightButton(start.point, width: width) { start.moved = true }
       }
       if !pressed || last != mode {
+        if Self.rightButton(start.point, width: width) && now-rightPressStarted > 0.60 && last == mode {
+          start.moved = true
+        }
         if !start.moved {
           navigation = start.point
           if !pressed && start.toggle { sidebarHidden.toggle() }
@@ -354,6 +368,7 @@ struct PaneGuard {
     if let p = navigation, p.x >= 0, p.x < width, p.y >= 0,
       p.x < sidebar || p.y <= 44
     {
+      rightButtonFrom = Self.rightButton(p, width: width) ? last : nil
       // Keep the last right-edge fold across a host resize. Consume it
       // on a toolbar reopen, or discard it on unrelated navigation.
       let returning = closedAtRight || (reopeningUntil.map { now <= $0 } ?? false)
@@ -380,6 +395,16 @@ struct PaneGuard {
     // Cover delayed writes as well as intermediate non-browser layouts.
     if last == .webpage && mode != .webpage {
       protectUntil = max(protectUntil, now + 0.18)
+    }
+    if let from = rightButtonFrom {
+      if now >= protectUntil {
+        rightButtonFrom = nil
+      } else if mode != from && !foldInProgress && now >= previewUntil
+        && (mode != .standard || confirmedClosed) {
+        protectUntil = 0
+        navigationHeld = false
+        rightButtonFrom = nil
+      }
     }
     last = mode
     // A prompt return to a known split is already safe. Do not blank
@@ -438,8 +463,9 @@ final class PaneReader {
       AND json_extract(value,'$.route') LIKE '/local/%'
     )
     , active AS (
-      SELECT s.value AS layout, CASE json_extract(r.value,'$.kind')
-             WHEN 'browser' THEN 1 WHEN 'workspace-new-tab' THEN 2
+      SELECT s.value AS layout, json_extract(r.value,'$.kind')='subagents' AS agents,
+        CASE json_extract(r.value,'$.kind')
+             WHEN 'browser' THEN 1 WHEN 'subagents' THEN 1 WHEN 'workspace-new-tab' THEN 2
              WHEN 'text-file-editor' THEN 3 WHEN 'workspace-file' THEN 3
              WHEN 'review' THEN 3 WHEN 'artifact' THEN 3 ELSE 0 END AS mode
       FROM settings AS s, json_each(s.value,'$.routes') AS r
@@ -460,10 +486,13 @@ final class PaneReader {
          AND coalesce(json_extract(a.layout,'$.topology.sidePanelSelectedSurface'),'content')='content'),
       (SELECT CASE WHEN json_valid(value) THEN
          CASE WHEN json_type(value) IN ('integer','real') THEN json_extract(value,'$') END
-       END FROM settings WHERE scope='electron-owner-atoms:signed-out' AND key='sidebar-width')
+       END FROM settings WHERE scope='electron-owner-atoms:signed-out' AND key='sidebar-width'),
+      coalesce((SELECT agents FROM active),0),
+      coalesce((SELECT json_extract(value,'$.topology.right.open')=0
+          FROM settings WHERE scope='atom' AND key=(SELECT k FROM current)),0)
 
     """
-  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat, measured: Bool)? {
+  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat, measured: Bool, agents: Bool, closed: Bool)? {
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else {
       return nil
@@ -475,14 +504,18 @@ final class PaneReader {
       sqlite3_column_type(stmt, 1) == SQLITE_NULL ? nil : WebSplit(sqlite3_column_double(stmt, 1))
     let width = sqlite3_column_double(stmt, 2)
     // A default menu width is not evidence for moving the web mask.
-    guard (180...620).contains(width) else { return (mode, ratio, 280, false) }
+    let agents = sqlite3_column_int(stmt, 3) != 0
+    let closed = sqlite3_column_int(stmt, 4) != 0
+    guard (180...620).contains(width) else { return (mode, ratio, 280, false, agents, closed) }
     ratio?.useSavedSidebar(CGFloat(width))
-    return (mode, ratio, CGFloat(width), true)
+    return (mode, ratio, CGFloat(width), true, agents, closed)
   }
   let file: URL
   private var stamp: [Date?]?
   private(set) var split: WebSplit?
   private(set) var sidebar: CGFloat = 280
+  private(set) var agents = false
+  private(set) var confirmedClosed = false
   private var last = Pane.standard
   init(
     file: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -499,6 +532,7 @@ final class PaneReader {
       let date = attrs.contentModificationDate
     else {
       split = nil
+      confirmedClosed = false
       stamp = nil
       return last
     }
@@ -507,6 +541,7 @@ final class PaneReader {
       date, try? wal.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
     ]
     guard dates != stamp else { return last }
+    confirmedClosed = false
     split = nil
     var ptr: OpaquePointer?
     defer { if let p = ptr { sqlite3_close(p) } }
@@ -518,6 +553,8 @@ final class PaneReader {
     sqlite3_busy_timeout(db, 2)
     guard let updated = Self.read(db) else { return last }
     last = updated.mode
+    agents = updated.agents
+    confirmedClosed = updated.closed
     split = updated.split
     // Keep the last valid width for navigation only. A split without
     // measured sidebar metadata still uses the conservative 48 pt gap.

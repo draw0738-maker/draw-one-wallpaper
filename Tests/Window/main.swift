@@ -26,18 +26,20 @@ sql(
 for _ in 0..<20 {
   for (tab, want) in [
     ("w", Pane.webpage), ("s", Pane.start), ("r", Pane.reading), ("f", Pane.reading),
-    ("d", Pane.reading), ("a", Pane.reading), ("c", Pane.standard),
+    ("d", Pane.reading), ("a", Pane.reading), ("c", Pane.webpage),
   ] {
     sql(
       "UPDATE settings SET value=json_set(value,'$.topology.right.activeTabId','\(tab)') WHERE scope='atom'"
     )
-    require(PaneReader.read(fixtureDB)?.mode == want, "tab classification")
+    let tabState = PaneReader.read(fixtureDB)
+    require(tabState?.mode == want && tabState?.agents == (tab == "c"), "tab classification")
   }
 }
 sql(
   "UPDATE settings SET value=json_set(value,'$.topology.right.open',0,'$.topology.right.activeTabId','w') WHERE scope='atom'"
 )
-require(PaneReader.read(fixtureDB)?.mode == Pane.standard, "closed browser")
+require(PaneReader.read(fixtureDB)?.mode == Pane.standard
+  && PaneReader.read(fixtureDB)?.closed == true, "closed browser")
 sql(
   "UPDATE settings SET value=json_set(value,'$.topology.right.open',1,'$.topology.layoutMode','split','$.topology.rightPanelFullWidth',0) WHERE scope='atom'"
 )
@@ -77,6 +79,16 @@ let narrowLayout = PaneReader.read(fixtureDB)!
 require(
   narrowLayout.split?.sidebar == 240 && narrowLayout.sidebar == 240, "sidebar reaches initial split"
 )
+sql("UPDATE settings SET value=json_set(value,'$.topology.right.activeTabId','c') WHERE scope='atom'")
+let agentsState = PaneReader.read(fixtureDB)!
+require(agentsState.agents && agentsState.mode == .webpage && agentsState.split == narrowLayout.split,
+  "subagents must protect the same split as a web tab")
+sql("UPDATE settings SET value=json_set(value,'$.topology.rightPanelFullWidth',1) WHERE scope='atom'")
+require(PaneReader.read(fixtureDB)?.split == nil && PaneReader.read(fixtureDB)?.agents == true,
+  "full-width subagents")
+sql("UPDATE settings SET value=json_set(value,'$.topology.right.open',0) WHERE scope='atom'")
+require(PaneReader.read(fixtureDB)?.mode == .standard && PaneReader.read(fixtureDB)?.agents == false,
+  "closed subagents")
 sqlite3_close(fixtureDB)
 note("PASS 140 web/start/reading/standard changes and closed browser")
 let tracker = Tracker()
@@ -666,7 +678,7 @@ func inputIsolationTests(_ name: String) {
   )
 }
 
-func webPreferenceTests(_ dir: URL, _ name: String) {
+func webPreferenceTests(_ dir: URL, _ name: String, agents: Bool = false) {
   let menu = StyleMenu(directory: dir)
   let toggle = menu.menu.items[3]
   let t = Target(number: 1, rect: CGRect(x: 0, y: 0, width: 1440, height: 810))
@@ -684,7 +696,8 @@ func webPreferenceTests(_ dir: URL, _ name: String) {
     let choice = i % 2
     menu.menu.performActionForItem(at: choice)
     layout = i < 2 ? WebSplit(0.5) : nil
-    menu.showContext(.webpage, canSplit: layout != nil)
+    menu.showContext(.webpage, canSplit: layout != nil, agents: agents)
+    require(menu.menu.items.last!.title.hasPrefix(agents ? "子智能体" : "网页"),"specific menu state")
     art.show(t, name, .webpage, split: layout)
     let expected = choice == 1 && layout != nil
     require(art.visible == expected, "initial web visibility")
@@ -729,7 +742,8 @@ func webPreferenceTests(_ dir: URL, _ name: String) {
   }
   menu.menu.performActionForItem(at: 0)
   art.hide()
-  note("PASS web preference, full and split, alpha cap, persistence, restore " + name)
+  note("PASS web preference, full and split, alpha cap, persistence, restore " + name
+       + (agents ? " subagents" : " browser"))
 }
 
 func splitTests(_ menu: StyleMenu, _ name: String) {
@@ -903,7 +917,10 @@ func styleTests() throws {
         + name)
   }
   for palette in ["Day", "Night"] { splitTests(menu, palette) }
-  for palette in ["Day", "Night"] { webPreferenceTests(dir, palette) }
+  for palette in ["Day", "Night"] {
+    webPreferenceTests(dir, palette)
+    webPreferenceTests(dir, palette, agents: true)
+  }
   try Data("bad".utf8).write(to: dir.appendingPathComponent("web-wallpaper"))
   require(!StyleMenu(directory: dir).webWallpaper, "invalid web preference fallback")
   try Data("bad".utf8).write(to: dir.appendingPathComponent("appearance-style"))
@@ -940,6 +957,100 @@ for k in 0..<20 {
   require(Target.front(300, [main], height: 1440)?.number == 21, "visible")
 }
 note("PASS 20 cycles covering small dialog, occlusion, space, activation, once")
+// Replay notification order, never synthesize system gestures. Each input
+// path can present an empty space, a covered host or a delayed activation.
+for path in ["overview", "space", "switcher", "direct"] {
+  for round in 0..<20 {
+    let start = Double(round + 1)
+    var recovery = ReturnCadence()
+    recovery.begin(300,now:start)
+    require(recovery.delay(301,now:start) == nil, "foreign PID")
+    var elapsed = 0.0
+    let lag = 0.003 + Double(round) * 0.018
+    var obtained = false
+    while let delay = recovery.delay(300,now:start + elapsed) {
+      var stack = [main]
+      if elapsed < lag {
+        switch path {
+        case "overview": stack = elapsed < lag/2 ? [popup, main] : [blocker, main]
+        case "space": stack = []
+        case "switcher": stack = [blocker, wall, main]
+        default: stack = [blocker, main, wall]
+        }
+      }
+      if let top = Target.front(300, stack, height:1440) {
+        require(top.number == 21 && elapsed >= lag && elapsed - lag <= 1.0/60 + 0.0001,
+          "foreign cover or late retry")
+        obtained = true
+        break
+      }
+      elapsed += delay
+    }
+    require(obtained && recovery.delay(300, now:start + 0.5) == nil, "recovery expiry")
+    recovery.cancel()
+    require(recovery.delay(300, now:start + 0.02) == nil, "late event")
+  }
+  note("PASS 20 synthetic return sequences " + path)
+}
+for clip in ["Day", "Night"] {
+  let tested = Wallpaper()
+  tested.panel.alphaValue = 0.01
+  tested.style = .illustration
+  tested.prepare(clip)
+  require(!tested.visible && !tested.panel.isVisible && tested.last == nil && tested.decodes == 1,
+          "prewarm ordered the panel")
+  let mock = Target(number:21,rect:small)
+  tested.show(mock,clip,.standard)
+  tested.suspend()
+  tested.show(mock,clip,.standard,immediate:true)
+  require(tested.trim.opacity == 1 && tested.trim.animation(forKey:"return") == nil
+    && tested.decodes == 1, "extra fade or reload on right toggle")
+  tested.hide()
+}
+for step in 0..<20 {
+  for opening in [true, false] {
+    var guardState = PaneGuard()
+    let before: Pane = opening ? .standard : .webpage
+    let after: Pane = opening ? .webpage : .standard
+    func tick(_ mode: Pane,_ t: Double,_ point: CGPoint? = nil, closed: Bool = false) -> Bool {
+      guardState.resolve(mode, split:mode == .webpage ? WebSplit(0.4) : nil,
+        width:1440,sidebar:260,pointer:point,now:t,confirmedClosed:closed).waiting
+    }
+    let lag = Double(step)*0.031
+    require(!tick(before, 1.0), "initial pane")
+    require(!tick(before, 1.1,CGPoint(x:1418,y:22)), "title press")
+    require(tick(before, 1.14) && guardState.togglingRight, "pending panel")
+    require(tick(before, 1.14+lag), "stale pane not protected")
+    require(!tick(after,1.15+lag,closed:!opening), "confirmed pane waited for timeout")
+    require(!guardState.togglingRight, "right button remained armed")
+  }
+}
+for longPress in [false,true] {
+  var g = PaneGuard()
+  func tap(_ t: Double, _ p: CGPoint?) -> Bool {
+    g.resolve(.standard,split:nil,width:1440,sidebar:260,pointer:p,now:t).waiting
+  }
+  require(!tap(1.0,nil) && !tap(1.01,CGPoint(x:1418,y:22)), "initial hold")
+  if !longPress { require(!tap(1.08,CGPoint(x:1378,y:100)), "motion") }
+  require(!tap(longPress ? 2.1 : 1.1,nil) && !g.togglingRight,"unintended panel toggle")
+}
+let regular = Target(number:21,rect:small)
+for i in 1...20 {
+  let scale = 0.45 + 0.025 * CGFloat(i)
+  let shrunk = CGRect(x:220,y:200,width:small.width * scale,height:small.height * scale)
+  require(ReturnCadence.overview(Target(number:21,rect:shrunk),relativeTo:regular), "overview scale")
+  require(!ReturnCadence.overview(Target(number:98,rect:shrunk),relativeTo:regular), "foreign overview")
+  require(!ReturnCadence.overview(Target(number:21,rect:small.insetBy(dx:60,dy:0)),relativeTo:regular),
+          "resize mistaken for overview")
+}
+art.followOverview(true)
+require(art.panel.collectionBehavior.contains(.stationary) &&
+        !art.panel.collectionBehavior.contains(.transient), "double system transform")
+art.hide()
+require(art.panel.collectionBehavior.contains(.transient) &&
+        !art.panel.collectionBehavior.contains(.stationary), "overview lingered")
+note("PASS 40 right-panel button open/close sequences and two cached palettes")
+note("PASS overview zoom, identity, resize, button cancel and long press")
 let pid = getpid()
 let win = NSWindow(contentRect: small, styleMask: [.borderless], backing: .buffered, defer: false)
 win.isReleasedWhenClosed = false
