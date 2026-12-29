@@ -129,7 +129,58 @@ check(front([independent, host])?.number == 702, "independent foreground main wi
 let floating = row(703, popover(892, 817, true), level: 3)
 check(isMain(front([floating, host])), "higher-level panel never becomes wallpaper target")
 check(front([paper]) == nil, "no host")
+
+// The tab can sit at an internal divider. The observed 400 x 228 card
+// has a 66 pt transparent margin and ends 24 pt left of the divider.
+// With a divider at x=1190 the full shell runs from x=700 to x=1232.
+let innerCases: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+  (700, 4, 532, 360), (180, 4, 532, 360), (700, 4, 532, 384),
+  (700, 4, 532, 457), (700, 4, 892, 817), (700, 10, 534, 362),
+]
+let hosts = [hostBox, CGRect(x: -2420, y: -90, width: 2303, height: 1327)]
+for box in hosts {
+  let parent = row(appID, box)
+  let layer = row(paperID, box, pid: getpid())
+  let tracked = Target(number: appID, rect: appKit(box))
+  for (x, y, w, h) in innerCases {
+    let rect = CGRect(x: box.minX + x, y: box.minY + y, width: w, height: h)
+    let pop = row(previewID, rect)
+    let label = "internal shell \(rect) over \(box)"
+    for retained in [nil, Optional(appID)] {
+      let focus = Target.focus(owner, [pop, layer, parent], height: height, retaining: retained)
+      if focus.main?.number == previewID { mistakes += 1 }
+      check(focus.main == nil && focus.previewHost?.number == appID, label)
+      check(focus.previewHost?.rect == tracked.rect, "changed host frame \(label)")
+    }
+    check(!Target.seated(paperID, tracked, [layer, pop, parent], height: height),
+          "paper above internal preview \(label)")
+    check(Target.seated(paperID, tracked, [pop, layer, parent], height: height),
+          "paper below internal preview \(label)")
+    check(front([layer, parent])?.number == appID, "did not resume \(label)")
+  }
+}
+// An ordinary same-app editor may overlap the same host. Vary one trait
+// per case, including a nearly matching width/height, and a top offset.
+let editors: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+  (700, 4, 535, 360), (700, 4, 532, 363), (700, 11, 532, 360),
+  (700, 4, 892, 720), (700, 180, 532, 360), (700, 4, 760, 520),
+  (hostBox.width - 532 - 120, 4, 532, 360),
+]
+for (x, y, w, h) in editors {
+  let rect = CGRect(x: hostBox.minX + x, y: hostBox.minY + y, width: w, height: h)
+  let editor = row(801, rect)
+  for retained in [nil, Optional(appID)] {
+    let result = Target.focus(owner, [editor, host], height: height, retaining: retained)
+    check(result.main?.number == 801 && result.previewHost == nil, "ordinary editor \(rect)")
+  }
+}
+let internalRect = CGRect(x: hostBox.minX + 700, y: hostBox.minY + 4, width: 532, height: 360)
+check(front([row(802, internalRect)])?.number == 802, "standalone 532x360 editor")
+let otherApp = row(803, internalRect, pid: 93002)
+let blocked = Target.focus(owner, [otherApp, host], height: height, retaining: appID)
+check(blocked.main == nil && blocked.previewHost == nil, "different process cannot supply preview")
+print("internal geometries=\(innerCases.count * hosts.count) ordinary editors=\(editors.count)")
 print(
-  "SUMMARY geometry=\(cases.count) wrongPreviewTargets=\(mistakes) syntheticSpills=\(breaches) assertions=\(checks) failures=\(fail)"
+  "SUMMARY geometry=\(cases.count + innerCases.count * hosts.count) wrongPreviewTargets=\(mistakes) syntheticSpills=\(breaches) assertions=\(checks) failures=\(fail)"
 )
 exit(fail == 0 ? 0 : 1)

@@ -72,9 +72,22 @@ struct Target {
   static func front(_ pid: pid_t, _ rows: [[String: Any]], height: CGFloat) -> Target? {
     focus(pid, rows, height: height).main
   }
-  // The tab preview is a normal window with very large transparent margins.
-  // It can be wider than a small editor. Only classify it relative to another
-  // same-process window behind it, never by a global minimum window size.
+  // An in-chat preview can be pinned to an internal divider, even with a
+  // document or the agents panel open. There is no saved web split then.
+  // Restrict this exception to measured transparent shells, not all small
+  // foreground windows. Both boxes are in WindowServer coordinates.
+  static func chatPreview(_ shell: CGRect, over box: CGRect) -> Bool {
+    let narrow = abs(shell.width - 532) <= 2
+      && (abs(shell.height - 360) <= 2 || abs(shell.height - 384) <= 2
+          || abs(shell.height - 457) <= 2)
+    let expanded = abs(shell.width - 892) <= 2 && abs(shell.height - 817) <= 2
+    guard narrow || expanded, abs(shell.minY - box.minY - 4) <= 6 else { return false }
+    // The visible card is inset by 66pt. Its right edge is 24pt before
+    // the divider. Leave room for the right pane (320pt less shadow slack).
+    return shell.minX + 66 >= box.minX && box.maxX - shell.maxX >= 250
+      && shell.maxY - 66 <= box.maxY
+  }
+
   static func focus(
     _ pid: pid_t, _ rows: [[String: Any]], height: CGFloat, retaining: Int? = nil
   )
@@ -104,7 +117,8 @@ struct Target {
             overlap.height >= min(80, rect.height * 0.5),
             rect.width < box.width, overlap.width < box.width * 0.88,
             overlap.width * overlap.height < box.width * box.height * 0.72,
-            rect.maxX >= box.maxX - 96, rect.minY <= box.minY + 96
+            (rect.maxX >= box.maxX - 96 && rect.minY <= box.minY + 96)
+              || chatPreview(rect, over: box)
           else { continue }
           // A resizing popover can briefly have a second shell below it.
           // Prefer the tracked host when both shapes look like a parent.
@@ -600,7 +614,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.8 existing=\(tracker.seen.count)")
+      note("ready v6.6.9 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

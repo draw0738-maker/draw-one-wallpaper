@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 const run=promisify(execFile);
 const movies={'whale-ink-night':'Night','whale-ink-paper':'Day','whale-ink-day':'Day'};
-const digests={"Day": "effd7a637c4c071865f29a68a271fdf531e9b440a9403e547307b09e50c4f574", "Night": "da2e4796b8177f1ea2e1fb85244b943cdf32dcd285bfb0f885271e44fd212a8d"};
+const digests={"Day": "54d65b3319fe469e2b49f168bdaae1b3d12d14d564ab5381930a51ac7f0ba01c", "Night": "c2a7f73f46e6d50a38eab3ba6a9ac0b8bb5a49197be82ccb86fa6877ac0c1e71"};
 export function mainPage(target,verified,theme) {
   if (!Object.hasOwn(movies,theme) || !verified?.pass || !verified?.checks?.documentVisible ||
       !verified?.checks?.windowPass || verified.themeId!==theme || target.type!=='page') return false;

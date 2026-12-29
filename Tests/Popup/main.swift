@@ -45,6 +45,13 @@ func make(_ frame: CGRect) -> NSWindow {
   w.hasShadow = false
   return w
 }
+// Coordinates are relative to the top left of the containing window.
+// On smaller displays keep a right pane even when x=700 would not fit.
+func insetLeft(_ cmd: String, _ width: CGFloat) -> CGFloat? {
+  if cmd == "internal" { return min(700, width - 532 - 340) }
+  if cmd == "left" { return 180 }
+  return nil
+}
 func child() {
   let bounds = NSScreen.screens.max { $0.frame.width < $1.frame.width }!.visibleFrame
   let large = bounds.width > 2000
@@ -59,9 +66,14 @@ func child() {
       preview.orderOut(nil)
       host.orderFrontRegardless()
     } else {
-      let w: CGFloat = cmd == "big" ? 892 : 532
-      let h: CGFloat = cmd == "big" ? 817 : (cmd == "small" ? 457 : 384)
-      let r = CGRect(x: base.maxX - w + 48, y: base.maxY - h - 32, width: w, height: h)
+      let r: CGRect
+      if let x = insetLeft(cmd, base.width) {
+        r = CGRect(x: base.minX + x, y: base.maxY - 360 - 4, width: 532, height: 360)
+      } else {
+        let w: CGFloat = cmd == "big" ? 892 : 532
+        let h: CGFloat = cmd == "big" ? 817 : (cmd == "small" ? 457 : 384)
+        r = CGRect(x: base.maxX - w + 48, y: base.maxY - h - 32, width: w, height: h)
+      }
       preview.setFrame(r, display: true)
       preview.orderFrontRegardless()
     }
@@ -113,10 +125,11 @@ DispatchQueue.main.async {
   var cycles = 0
   var positions = 0
   var pixelChecks = 0
+  var interiorChecks = 0
   for clip in ["Day", "Night"] {
     for style in [WallpaperStyle.reading, .illustration] {
       for through in [false, true] {
-        for start in [Pane.standard, .webpage] {
+        for start in [Pane.standard, .webpage, .reading] {
           art.hide()
           art.webWallpaper = through
           art.style = style
@@ -127,12 +140,22 @@ DispatchQueue.main.async {
           let paperID = art.panel.windowNumber
           let clipped = start == .webpage && style == .illustration && !through
           if clipped { art.suspend() }
-          for size in ["big", "small", "short"] {
+          for size in ["big", "small", "short", "internal", "left"] {
             let hoverID = helper.ask(size)
             let rows = Target.onScreen()
             let frame = Target.focus(pid, rows, height: height)
             verify(
               frame.main == nil && frame.previewHost?.number == hostID, "preview target \(size)")
+            if let dx = insetLeft(size, host.rect.width) {
+              let expected = CGRect(
+                x: host.rect.minX + dx, y: host.rect.maxY - 364, width: 532, height: 360)
+              let actual = Target.find(pid, hoverID, rows, height: height)
+              verify(actual?.rect == expected, "internal popup bounds \(String(describing: actual?.rect)) vs \(expected)")
+              let retained = Target.focus(pid, rows, height: height, retaining: hostID)
+              verify(retained.main == nil && retained.previewHost?.number == hostID,
+                     "lost retained host \(size) in \(start)")
+              interiorChecks += 1
+            }
             art.underPreview(
               frame.previewHost!, rows: rows, height: height, webActive: start == .webpage)
             sync()
@@ -172,10 +195,12 @@ DispatchQueue.main.async {
   }
   art.hide()
   helper.stop()
-  verify(cycles == 16 && positions == 42 && pixelChecks == 6, "incomplete preview coverage")
+  verify(cycles == 24 && positions == 110 && pixelChecks == 10 && interiorChecks == 48,
+         "incomplete preview coverage")
+  note("PASS \(interiorChecks) internal shell bounds, fresh and retained selection, chat/web/document")
   note("PASS \(pixelChecks) clipped chat pixel checks, no wallpaper pixels in browser")
   note(
-    "PASS same-process popovers \(cycles) cycles × 3 sizes, \(positions) visible z-order checks, day/night, reading/illustration, web tint on/off"
+    "PASS same-process popovers \(cycles) cycles × 5 geometries, \(positions) visible z-order checks, day/night, reading/illustration, web tint on/off"
   )
   exit(0)
 }

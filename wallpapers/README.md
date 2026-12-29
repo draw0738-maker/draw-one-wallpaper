@@ -1,6 +1,6 @@
 # Draw · 壁纸目录
 
-[下载「鲸鱼娘」通用素材包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.8/Draw-One-Wallpaper-Whale-Ink.zip) · [Codex 界面预览](../README.md)
+[下载「鲸鱼娘」v6.6.7 稳定版素材包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.7/Draw-One-Wallpaper-Whale-Ink.zip) · [Codex 界面预览](../README.md)
 
 每套壁纸可独立使用。选择 PNG 设置桌面或应用背景，选择 MP4 导入支持视频的应用。自动开场和分栏避让需要对应应用的适配。
 
@@ -22,7 +22,7 @@ python3 tools/pack.py wallpapers/ocean Draw-One-Wallpaper-Ocean.zip
 
 [打包工具](../tools/pack.py)只包含目录下以 Day 或 Night 命名的 PNG、MP4、WebP 和自动生成的 SHA256SUMS.txt。至少提供一张 Day.png 或 Night.png。单张壁纸也可打包，已有同名 ZIP 时会停止。发布后把下载地址加入上方目录。
 
-只添加目录不会改变已有安装。v6.6.8 的阅读版与插画版共用 [films](../films/) 下的鲸鱼娘，尚无内置多套壁纸选择器。上传新图片不会自动生成配套开场。
+只添加目录不会改变已有安装。v6.6.9 的阅读版与插画版共用 [films](../films/) 下的鲸鱼娘，尚无内置多套壁纸选择器。上传新图片不会自动生成配套开场。
 
 ## 用新壁纸制作开场
 
@@ -31,20 +31,22 @@ python3 tools/pack.py wallpapers/ocean Draw-One-Wallpaper-Ocean.zip
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install numpy opencv-python-headless imageio-ffmpeg
+python3 -m pip install numpy opencv-python-headless imageio-ffmpeg pillow
 python3 tools/render.py Day sample
 python3 tools/render.py Day
 python3 tools/render.py Night
+python3 tools/bloom.py Day
+python3 tools/bloom.py Night
 ```
 
-预览和 MP4 生成在 `rendered/`。生成器按 16:9 处理，扫光起点针对鲸鱼娘的右侧眼睛设计，可按构图调整 [render.py](../tools/render.py) 里的 eye 坐标。已有同名 MP4 时会拒绝覆盖。确认效果后可将成片和原图一起放入新套装目录。
+[render.py](../tools/render.py) 在 `rendered/` 生成 16:9 的基础影片。[bloom.py](../tools/bloom.py) 取基础影片中的底色、线稿和原画，输出多点显色的星鲸开场到 `rendered/bloom/`。花饰、眼睛、吊坠与鲸鱼路线针对这套插画定位，换图时请同步调整 `Bloom`、`tinsel` 和 `track` 的坐标。已有同名 MP4 时会拒绝覆盖。确认效果后可将成片和原图一起放入新套装目录。
 
 如要让这套图片成为自己构建版本的默认主题，还需把对应视频放进 `films/`。用带 libwebp_anim 的 FFmpeg 为两个视频分别制作备用 WebP，统一更新素材清单。以下操作仅在制作新套装的副本中进行。
 
 ```bash
 for name in Day Night; do
-  cp "rendered/$name.mp4" "films/$name.mp4"
-  ffmpeg -y -i "films/$name.mp4" -vf scale=1920:1080 -an -c:v libwebp_anim -quality 88 -compression_level 3 -loop 1 "films/$name.webp"
+  cp "rendered/bloom/$name.mp4" "films/$name.mp4"
+  ffmpeg -y -i "films/$name.mp4" -vf fps=15,scale=1280:720:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:in_color_matrix=bt709:out_color_matrix=bt601 -an -c:v libwebp_anim -quality 80 -compression_level 4 -loop 1 "films/$name.webp"
 done
 shasum -a 256 films/{Day,Night}.{mp4,png,webp} > films/SHA256SUMS
 python3 install.py check
