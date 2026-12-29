@@ -12,7 +12,7 @@ echo '构建完成 · .build/WhaleCurtain'
 if [[ "${1:-}" == "--test" ]]; then
     for suite in HostSelection PreviewTransition Popup Window Cross; do
         xcrun swiftc -O -D FIXTURE "${core[@]}" "Tests/$suite/main.swift" -o ".build/$suite"
-        ".build/$suite" | tee ".build/$suite.log"
+        "$PWD/.build/$suite" | tee ".build/$suite.log"
     done
 fi
 if [[ "${1:-}" == "--preview" ]]; then

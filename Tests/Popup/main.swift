@@ -103,6 +103,43 @@ final class Child {
     process.waitUntilExit()
   }
 }
+// WindowServer can publish the child reply before it publishes its
+// z-order. Check fixture IDs and external obstruction independently.
+// Never retry based on the helper's choice of target, opacity or clip.
+func snapshot(_ child: Child, action: String, front: Int, host: Int, rect: CGRect, height: CGFloat)
+  -> [[String: Any]]
+{
+  let finish = uptimeNow() + 0.65
+  let area = CGRect(x:rect.minX,y:height-rect.maxY,width:rect.width,height:rect.height)
+  var attempts = 0
+  repeat {
+    let rows = Target.onScreen()
+    var found = false, blocked = false
+    for row in rows {
+      guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.intValue else { continue }
+      if id == front { found = true }
+      if id == host {
+        if found && !blocked {
+          if attempts > 0 { note("Fixture restored order after \(attempts) retries in \(action)") }
+          return rows
+        }
+        break
+      }
+      if !found, let owner = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+        owner != getpid(), owner != child.process.processIdentifier,
+        (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+        ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0.05,
+        let b = row[kCGWindowBounds as String] as? NSDictionary,
+        let r = CGRect(dictionaryRepresentation:b),r.width > 2,r.height > 2,r.intersects(area)
+      { blocked = true }
+    }
+    attempts += 1
+    note("Fixture not foreground \(action) frontSeen=\(found) foreignOverlap=\(blocked)")
+    verify(child.ask(action) == front,"fixture identity changed")
+  } while uptimeNow() < finish
+  note("FAIL fixture failed to establish foreground \(action)")
+  exit(1)
+}
 DispatchQueue.main.async {
   if CommandLine.arguments.count > 1 {
     child()
@@ -139,10 +176,14 @@ DispatchQueue.main.async {
           let count = art.hideCount
           let paperID = art.panel.windowNumber
           let clipped = start == .webpage && style == .illustration && !through
-          if clipped { art.suspend() }
+          if shown { art.suspend() }
           for size in ["big", "small", "short", "internal", "left"] {
             let hoverID = helper.ask(size)
-            let rows = Target.onScreen()
+            guard let fixture = Target.visible(pid, hoverID) else {
+              note("FAIL missing fixture")
+              exit(1)
+            }
+            let rows = snapshot(helper, action:size, front:hoverID, host:hostID, rect:fixture.rect, height:height)
             let frame = Target.focus(pid, rows, height: height)
             verify(
               frame.main == nil && frame.previewHost?.number == hostID, "preview target \(size)")

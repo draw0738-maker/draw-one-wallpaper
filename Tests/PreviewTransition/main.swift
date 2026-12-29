@@ -98,3 +98,52 @@ expect(read(&afterWeb, 2.01, .standard).waiting, "reopen transition starts held"
 expect(!read(&afterWeb, 2.90, .standard).waiting, "closed web always returns to chat")
 print("PASS 300 reopen cycles, 14/30/60 Hz, hover 0.21–60s, delayed writes 0–730ms")
 print("PASS hold only stale full chat, stale frames", stale, "checks", checks)
+
+// Generate regular grids and gestures directly from the layout rules.
+let initialCount = checks
+for width: CGFloat in [1280, 1440, 1920, 2560] {
+  let bounds = CGRect(x: 0, y: 0, width: width, height: 1024)
+  for (cardWidth, firstHeight) in [(532, 384), (892, 768)] {
+    for height in stride(from: firstHeight, through: firstHeight + 128, by: 32) {
+      for gap in stride(from: 0, through: 256, by: 32) {
+        let card = CGRect(x: Int(width) - gap - cardWidth, y: 0, width: cardWidth, height: height)
+        let result = Target.focus(pid,[row(2,card),row(1,bounds)],height:1024,retaining:1)
+        expect(result.previewHost?.number == 1 && result.main == nil, "grid lost host")
+      }
+    }
+  }
+  for side: CGFloat in [192, 256, 320] {
+    for fraction in [0.25, 0.5, 0.75] {
+      var original = WebSplit(fraction)!
+      original.useSavedSidebar(side)
+      var narrow = WebSplit(0)!
+      narrow.useSavedSidebar(side)
+      var state = PaneGuard()
+      let edge = width - 320
+      let size = bounds.size
+      var mask = SplitMask()
+      func tick(_ time:Double, _ saved: WebSplit, _ x:CGFloat? = nil) -> WebSplit? {
+        let next = state.resolve(.webpage,split:saved,width:width,sidebar:side,
+          pointer:x.map{CGPoint(x:$0,y:128)},now:time,cursor:.resize)
+        return mask.render(next.split,size:size,now:time,enabled:true,dragging:state.dragging)
+      }
+      let start = original.divider(width, side)
+      expect(tick(0,original,start)?.width(in:width) == original.width(in:width),"press")
+      for i in 1...8 {
+        let x = start + (edge - start) * CGFloat(i) / 8
+        let next = tick(Double(i)/120,original,x)
+        expect(next?.width(in:width) == original.width(in:width),"early expansion")
+      }
+      _ = tick(0.1,narrow)
+      state.coveredByPreview(now:0.125,down:false)
+      state.cancelPress()
+      expect(mask.finishFold(size:size,now:0.25)?.width(in:width) == edge-8,"fold settle")
+      state.dismissedPreview(now:0.5,down:false)
+      expect(tick(1,original)?.width(in:width) == edge-8,"old ratio")
+      _ = tick(2,original,edge)
+      expect(tick(2.5,original,start)?.width(in:width) == original.width(in:width),"reverse")
+      expect(mask.render(nil,size:size,now:3,enabled:false,dragging:false) == nil && !mask.catchingUp,"reset")
+    }
+  }
+}
+print("PASS generated layout checks",checks-initialCount)

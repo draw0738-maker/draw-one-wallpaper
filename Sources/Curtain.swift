@@ -77,15 +77,16 @@ struct Target {
   // Restrict this exception to measured transparent shells, not all small
   // foreground windows. Both boxes are in WindowServer coordinates.
   static func chatPreview(_ shell: CGRect, over box: CGRect) -> Bool {
-    let narrow = abs(shell.width - 532) <= 2
-      && (abs(shell.height - 360) <= 2 || abs(shell.height - 384) <= 2
-          || abs(shell.height - 457) <= 2)
-    let expanded = abs(shell.width - 892) <= 2 && abs(shell.height - 817) <= 2
-    guard narrow || expanded, abs(shell.minY - box.minY - 4) <= 6 else { return false }
-    // The visible card is inset by 66pt. Its right edge is 24pt before
-    // the divider. Leave room for the right pane (320pt less shadow slack).
-    return shell.minX + 66 >= box.minX && box.maxX - shell.maxX >= 250
-      && shell.maxY - 66 <= box.maxY
+    let compact = abs(shell.width - 532) <= 2 && abs(shell.height - 360) <= 2
+    // The preview grows vertically with its content. When folding, the
+    // wide and narrow shells can both be between the divider and corner.
+    let changing = (abs(shell.width - 532) <= 2 && (380...552).contains(shell.height))
+      || (abs(shell.width - 892) <= 2 && (760...912).contains(shell.height))
+    let top = shell.minY - box.minY
+    let right = box.maxX - shell.maxX
+    guard (compact && abs(top - 4) <= 6 && right >= 250)
+      || (changing && (-24...10).contains(top) && right >= -410) else { return false }
+    return shell.minX + 66 >= box.minX && shell.maxY - 66 <= box.maxY
   }
 
   static func focus(
@@ -137,6 +138,27 @@ struct Target {
       CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
       as? [[String: Any]] ?? []
     return find(pid, number, rows, height: CGDisplayBounds(CGMainDisplayID()).height)
+  }
+}
+struct HostHandoff {
+  private var candidate: Int?
+  private var since: Double = 0
+  mutating func deferSwitch(_ next: Target?, from id: Int?, frame: CGRect?, now: Double) -> Bool {
+    guard let next = next, let id = id, next.number != id, let frame = frame,
+      next.rect.width < frame.width, next.rect.intersects(frame)
+    else { candidate = nil; return false }
+    let shell = CGRect(x: next.rect.minX, y: -next.rect.maxY,
+      width: next.rect.width, height: next.rect.height)
+    let box = CGRect(x: frame.minX, y: -frame.maxY, width: frame.width, height: frame.height)
+    let corner = abs(shell.width - 532) <= 2 || abs(shell.width - 892) <= 2
+    guard Target.chatPreview(shell, over: box)
+      || (corner && shell.maxX >= box.maxX - 96 && shell.minY <= box.minY + 96)
+    else { candidate = nil; return false }
+    if candidate != next.number {
+      candidate = next.number
+      since = now
+    }
+    return now - since < 0.18
   }
 }
 final class Curtain: NSPanel {
@@ -367,6 +389,8 @@ final class Tracker {
     var background = false
     var webActive = false
     var layout = PaneGuard()
+    var mask = SplitMask()
+    var handoff = HostHandoff()
     var trackedWindow: Int?
     var activeTarget: Target?
     var activeMode = Pane.standard
@@ -376,7 +400,8 @@ final class Tracker {
     var edgeDrag: EdgeDrag?
     var ignoreUntilRelease = false
 
-    func pauseInput() {
+    func pauseInput(keepFold: Bool = false) {
+      if !keepFold { mask = SplitMask() }
       inputTimer?.invalidate()
       inputTimer = nil
       activeTarget = nil
@@ -493,12 +518,21 @@ final class Tracker {
         sidebar: pane.sidebar, pointer: pointer, now: now, cursor: pressRole,
         windowOrigin: target.rect.origin)
       if result.waiting {
-        if layout.leavingPreview(now: now) && wallpaper.keepClippedChat(target) { return }
+        if layout.foldInProgress && wallpaper.holdWeb(target) {
+          wallpaper.completeFold(target, split: mask.finishFold(size: target.rect.size, now: now))
+          return
+        }
+        mask = SplitMask()
+        if layout.leavingPreview(now: now) && wallpaper.keepPreviewWeb(target) { return }
         wallpaper.suspend()
         return
       }
       styles.showContext(mode, canSplit: result.split != nil)
-      wallpaper.show(target, palette, mode, split: result.split)
+      let clip = mask.render(result.split, size: target.rect.size, now: now,
+        enabled: mode == .webpage && !wallpaper.webWallpaper && wallpaper.style == .illustration,
+        dragging: layout.dragging)
+      if mask.catchingUp { quickUntil = now + 0.14 }
+      wallpaper.show(target, palette, mode, split: clip)
     }
     func refresh() {
       guard let a = current, !a.isTerminated, !a.isHidden, !skin, tracker.intro == nil else {
@@ -517,17 +551,30 @@ final class Tracker {
       let h = CGDisplayBounds(CGMainDisplayID()).height
       let focus = Target.focus(
         a.processIdentifier, rows, height: h, retaining: trackedWindow)
+      // If the main row disappears for one snapshot, do not reset its
+      // divider state or paint a preview as a new standalone editor.
+      if handoff.deferSwitch(focus.main, from: trackedWindow, frame: lastFrame, now: now) {
+        pauseInput()
+        wallpaper.suspend()
+        quickUntil = now + 0.20
+        return
+      }
       if let host = focus.previewHost {
         // Never raise the paper over the preview, or attach the paper to it.
         // Keep the same host and its measured split until the popup goes away.
         let down = NSEvent.pressedMouseButtons & 1 != 0
         if trackedWindow != host.number {
+          mask = SplitMask()
           layout = PaneGuard()
           trackedWindow = host.number
         }
+        lastFrame = host.rect
         layout.coveredByPreview(now: now, down: down || pointer != nil)
-        pauseInput()
+        pauseInput(keepFold: layout.foldInProgress)
         wallpaper.underPreview(host, rows: rows, height: h, webActive: webActive)
+        if layout.foldInProgress && wallpaper.parked {
+          wallpaper.completeFold(host, split: mask.finishFold(size: host.rect.size, now: now))
+        }
         // A real app switch can poll slowly. Here the user may reopen the
         // pane while still hovering. Keep foreground cadence and catch taps.
         background = false
@@ -614,7 +661,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.9 existing=\(tracker.seen.count)")
+      note("ready v6.6.10 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

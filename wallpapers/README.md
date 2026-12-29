@@ -22,7 +22,7 @@ python3 tools/pack.py wallpapers/ocean Draw-One-Wallpaper-Ocean.zip
 
 [打包工具](../tools/pack.py)只包含目录下以 Day 或 Night 命名的 PNG、MP4、WebP 和自动生成的 SHA256SUMS.txt。至少提供一张 Day.png 或 Night.png。单张壁纸也可打包，已有同名 ZIP 时会停止。发布后把下载地址加入上方目录。
 
-只添加目录不会改变已有安装。v6.6.9 的阅读版与插画版共用 [films](../films/) 下的鲸鱼娘，尚无内置多套壁纸选择器。上传新图片不会自动生成配套开场。
+只添加目录不会改变已有安装。v6.6.10 的阅读版与插画版共用 [films](../films/) 下的鲸鱼娘，尚无内置多套壁纸选择器。上传新图片不会自动生成配套开场。
 
 ## 用新壁纸制作开场
 

@@ -1,6 +1,6 @@
 # Draw · 一张壁纸
 
-> **v6.6.9 测试分支**。新增星鲸开场和分隔线旁的浮窗识别。安装前请看[测试范围](docs/TECHNICAL.md#复测)。正式版和独立素材包仍为 [v6.6.7](https://github.com/draw0738-maker/draw-one-wallpaper/releases/tag/v6.6.7)，使用上一版动画。
+> **v6.6.10 测试分支**。修复网页预览展开时壁纸缩小、重新打开右栏后人物停在旧位置的问题。保留星鲸开场。安装前请看[测试范围](docs/TECHNICAL.md#复测)。正式版和独立素材包仍为 [v6.6.7](https://github.com/draw0738-maker/draw-one-wallpaper/releases/tag/v6.6.7)，使用上一版动画。
 
 日夜壁纸和动态素材，按主题收录。想换桌面可以直接下载 PNG，支持视频背景的应用可以导入 MP4。每套壁纸单独打包。
 
@@ -19,7 +19,7 @@
 
 从平时的 Codex 图标启动，画面与原窗口对齐，线稿从发梢、花瓣和眼睛逐渐显色，小鲸拖着星光游向吊坠，最后淡入壁纸。浅色用「晨雾」，深色用「暮蓝」。目前只有这款扩展提供自动开场、网页分栏避让与阅读淡化。
 
-**[下载 v6.6.9 测试分支 ZIP](https://github.com/draw0738-maker/draw-one-wallpaper/archive/refs/heads/fix/preview-bloom-v6.6.9.zip)**　·　[安装与卸载](docs/INSTALL.md)　·　[实现与测试](docs/TECHNICAL.md)
+**[下载 v6.6.10 测试分支 ZIP](https://github.com/draw0738-maker/draw-one-wallpaper/archive/refs/heads/fix/preview-layout-v6.6.10.zip)**　·　[安装与卸载](docs/INSTALL.md)　·　[实现与测试](docs/TECHNICAL.md)
 
 ### Codex 对话界面预览
 
@@ -35,7 +35,7 @@
 | [![夜间阅读版](docs/previews/Night-reading.png)](docs/previews/Night-reading.png) | [![夜间插画版](docs/previews/Night-illustration.png)](docs/previews/Night-illustration.png) |
 | [暮蓝 · 阅读版大图](docs/previews/Night-reading.png) | [暮蓝 · 插画版大图](docs/previews/Night-illustration.png) |
 
-四张图采用与 v6.6.9 相同的聊天壁纸图层，配合[示例对话窗口](Tests/Preview/main.swift)和[建议配色](docs/INSTALL.md)渲染，不含真实对话。客户端布局、窗口宽度和底色会影响观感。窗口较窄时，插画版也会降低右侧浓度。
+四张图采用与 v6.6.10 相同的聊天壁纸图层，配合[示例对话窗口](Tests/Preview/main.swift)和[建议配色](docs/INSTALL.md)渲染，不含真实对话。客户端布局、窗口宽度和底色会影响观感。窗口较窄时，插画版也会降低右侧浓度。
 
 喜欢早期设计稿的构图，可以下载[日间设计图](docs/previews/Day-design.png)和[夜间设计图](docs/previews/Night-design.png)。插画版沿用画面主体，设计稿中独立的消息底卡仅作示意，普通安装保留 Codex 原生控件。
 
@@ -44,7 +44,7 @@
 只想要图片或视频，直接点上表下载即可。要随 Codex 自动播放，需要在 Mac 上安装一次助手。
 
 1. 安装 Apple 命令行工具。已有 Xcode 或 Command Line Tools 可跳过。首次安装在终端运行 `xcode-select --install`，等安装结束。
-2. 下载并解压 [测试分支 ZIP](https://github.com/draw0738-maker/draw-one-wallpaper/archive/refs/heads/fix/preview-bloom-v6.6.9.zip)，检查源码后双击 `Install.command`。也可在解压目录运行 `python3 install.py install`。无需 sudo。
+2. 下载并解压 [测试分支 ZIP](https://github.com/draw0738-maker/draw-one-wallpaper/archive/refs/heads/fix/preview-layout-v6.6.10.zip)，检查源码后双击 `Install.command`。也可在解压目录运行 `python3 install.py install`。无需 sudo。
 3. 保存工作，按 ⌘Q 完全退出 Codex，再点原图标。点击画面可以跳过动画，切回已打开的窗口不会重播。
 
 项目提供本地编译的源码包。已在 Apple 芯片的 Mac 上测试。系统若阻止运行，请先查看[安装说明](docs/INSTALL.md)。Windows 和 Linux 可以使用图片、视频和 WebP。
@@ -55,7 +55,7 @@
 - **聊天和新标签页**都能在原地切换壁纸。新标签页的阅读版保留柔和效果，插画版加强右侧人物。导航栏与聊天区共用一张连续的壁纸。拖动网页分隔线时，花饰和人物一起移动，导航栏会自然露出原图中的不同部分。
 - **两种效果都保护文字**。打开 Markdown、代码、文件或审阅页时降低整窗壁纸浓度。阅读版日间最高 5.5%，夜间最高 8%。插画版日间最高 11%，夜间最高 14%。
 - **网页原色（默认）**。阅读版保留纯色背景。插画版在分屏时将壁纸收进左侧聊天区，让右侧网页保留原色。切换对话时先收起旧图。人物靠聊天区右边。拖动标题栏时壁纸会跟随整个窗口，切换任务后按保存的导航栏宽度和新分栏比例重新定位。改变主窗口尺寸时原画等比缩放，只拖动分隔线时保持整窗大图的尺寸和高度。聊天区变窄时只裁掉多余部分，画面稍微减淡。网页全宽、窗口过窄或无法确认分隔位置时，助手会收起壁纸。
-- **悬浮预览**。在主窗右上角或聊天区分隔线旁悬停时，助手根据预览尺寸和位置保持壁纸与主窗对齐，让预览卡片浮在壁纸上方。默认保留网页原色时，重新打开网页会优先沿用上次的聊天区裁剪，避免在分栏恢复前把大图铺到网页上。
+- **悬浮预览**。在主窗右上角或聊天区分隔线旁悬停时，助手根据预览尺寸和位置保持壁纸与主窗对齐，让预览卡片浮在壁纸上方。预览卡片变高、展开或收回时继续跟随主窗口。右栏拖到最窄再重新打开时优先用刚测得的分隔位置。为减少壁纸遮住网页，向右拖动时画面会略晚跟上，向左拖动时立即收窄。
 - **内置网页透出壁纸**。开启后，分屏和全宽网页都能看见同一张淡壁纸。拖分隔线时画面相对整个窗口保持不动。阅读版最高 5.5%，插画版最高 10.5%。网页内容、图片和视频也会受到轻微叠色，查看原色时请关闭。
 - **拖动与选字**。长按空白或跨栏选字时不移动壁纸。只有在分隔线附近以横向调节光标开始拖动，助手才跟随分隔线。无法识别光标时等待布局保存。
 

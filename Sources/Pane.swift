@@ -122,13 +122,14 @@ struct DividerGuard {
   private var candidate: CGFloat = 0
   private(set) var side: CGFloat?
   private var pending: WebSplit?
-  private var dragging = false
+  private(set) var dragging = false
   private var offset: CGFloat = 0
   private static let minimum: CGFloat = 320
   private(set) var collapsed = false
   private(set) var atRightStop = false
 
   mutating func reopenRight() {
+    atRightStop = true
     pending = WebSplit(0)
   }
 
@@ -139,6 +140,7 @@ struct DividerGuard {
   mutating func restore() {
     release()
     collapsed = false
+    atRightStop = false
     pending = WebSplit(1)
   }
   mutating func resolve(
@@ -151,7 +153,9 @@ struct DividerGuard {
     let initialLeft = w >= saved.sidebar + 2 * Self.minimum ? saved.sidebar : 0
     let left = side ?? initialLeft
     // Accept persistence only when it agrees with the observed release.
-    if !dragging, let held = pending,
+    // A fold may briefly persist zero before writing the old ratio again.
+    // A new drag or navigation supersedes this measured endpoint.
+    if !dragging, !atRightStop, let held = pending,
       abs(held.divider(w, left) - saved.divider(w, left)) < 8
     {
       pending = nil
@@ -193,7 +197,7 @@ struct DividerGuard {
         // Both panes clamp at their minimum before the shell folds one.
         // Keep the gesture alive so reversing direction also restores it.
         let chat = p.x + offset - left
-        atRightStop = p.x + offset > w - Self.minimum / 2
+        atRightStop = p.x + offset >= w - Self.minimum
         collapsed = chat < Self.minimum / 2
         if collapsed { return nil }
         let span = max(1, w - left - 2 * Self.minimum)
@@ -208,6 +212,49 @@ struct DividerGuard {
     result.inset = min(
       side ?? (initialLeft > 0 ? initialLeft : sidebar), max(0, result.width(in: w) - 120))
     return result.width(in: w) > 0 ? result : nil
+  }
+}
+
+// The resize cursor can be ahead of the web view. Keep an independent
+// paint boundary so a visual delay never replaces the measured release.
+// Crop immediately on a left drag. On expansion use the narrowest layout
+// still in the last 125 ms, including the sample straddling the cutoff.
+struct SplitMask {
+  private var size: CGSize?
+  private var samples: [(time: Double, split: WebSplit)] = []
+  private var previous: WebSplit?
+  var catchingUp: Bool { !samples.isEmpty }
+  // The hover may start while the paint boundary is still behind the
+  // measured stop. Finish that drag even when input sampling has paused.
+  mutating func finishFold(size: CGSize, now: Double) -> WebSplit? {
+    guard size == self.size, let end = previous, end.ratio == 0,
+      let last = samples.last else { self = SplitMask(); return nil }
+    guard now - last.time >= 0.125 else { return nil }
+    self = SplitMask()
+    return end
+  }
+  mutating func render(_ current: WebSplit?, size: CGSize, now: Double,
+                       enabled: Bool, dragging: Bool) -> WebSplit? {
+    guard enabled, let current = current else {
+      self = SplitMask()
+      return current
+    }
+    defer { previous = current; self.size = size }
+    guard let prior = previous, size == self.size, prior.sidebar == current.sidebar,
+      prior.clearance == current.clearance, dragging || catchingUp else {
+      samples.removeAll(keepingCapacity: true)
+      return current
+    }
+    if prior != current {
+      if current.ratio > prior.ratio {
+        // Remove wider positions on reversal, keeping any narrower guard.
+        samples.removeAll { $0.split.ratio <= current.ratio }
+      } else {
+        samples.append((now, prior))
+      }
+    }
+    samples.removeAll { now - $0.time >= 0.125 }
+    return samples.first?.split ?? current
   }
 }
 
@@ -228,8 +275,14 @@ struct PaneGuard {
   private var previewUntil = 0.0
   private var lastPreview: Double?
   var previewPresent: Bool { lastPreview != nil }
+  var dragging: Bool { divider.dragging }
+  var foldInProgress: Bool { closedAtRight || reopeningUntil != nil }
   mutating func dismissedPreview(now: Double, down: Bool) {
     if let lastPreview = lastPreview, now - lastPreview <= 0.15, down {
+      previewUntil = now + 0.85
+    }
+    if lastPreview != nil && closedAtRight {
+      reopeningUntil = now + 2
       previewUntil = now + 0.85
     }
     lastPreview = nil
@@ -237,7 +290,8 @@ struct PaneGuard {
   func leavingPreview(now: Double) -> Bool { now < previewUntil }
   mutating func coveredByPreview(now: Double, down: Bool) {
     lastPreview = now
-    if last == nil || last == .webpage || down || now < protectUntil || now < previewUntil {
+    if divider.atRightStop { closedAtRight = true }
+    if closedAtRight || last == nil || last == .webpage || down || now < protectUntil || now < previewUntil {
       previewUntil = now + 0.85
     }
   }
@@ -245,6 +299,7 @@ struct PaneGuard {
   private var restoring = false
   private var closedAtRight = false
   private var reopeningUntil: Double?
+  private var beforeDrag: WebSplit?
 
   mutating func cancelPress() {
     pressed = false
@@ -262,15 +317,18 @@ struct PaneGuard {
     if last == .webpage && mode == .standard && divider.atRightStop {
       closedAtRight = true
     }
-    if sidebar != lastSidebar || mode == .reading || mode == .start {
+    // A closing snapshot may briefly lose the sidebar or report a
+    // placeholder width. Check it against the next actual web layout.
+    let deferWidth = mode == .standard && foldInProgress && pointer == nil
+    if (!deferWidth && sidebar != lastSidebar) || mode == .reading || mode == .start {
       closedAtRight = false
       reopeningUntil = nil
     }
-    if sidebar != lastSidebar {
+    if !deferWidth && sidebar != lastSidebar {
       sidebarHidden = false
       if !divider.collapsed { divider = DividerGuard() }
     }
-    lastSidebar = sidebar
+    if !deferWidth { lastSidebar = sidebar }
     // A title-bar press may move the whole window. Defer navigation until
     // release (or a page change), so a move keeps the measured divider.
     var navigation = down ? pointer : nil
@@ -298,11 +356,13 @@ struct PaneGuard {
     {
       // Keep the last right-edge fold across a host resize. Consume it
       // on a toolbar reopen, or discard it on unrelated navigation.
-      reopeningUntil = nil
-      if closedAtRight, mode == .standard || last == .standard,
-        p.y <= 44 && width - p.x <= 48
-      {
+      let returning = closedAtRight || (reopeningUntil.map { now <= $0 } ?? false)
+        || (divider.atRightStop && (now < previewUntil || last == .webpage))
+      if returning && p.y <= 44 && width - p.x <= 80 {
         reopeningUntil = now + 2
+      } else {
+        reopeningUntil = nil
+        previewUntil = 0
       }
       closedAtRight = false
       navigationHeld = true
@@ -324,8 +384,12 @@ struct PaneGuard {
     last = mode
     // A prompt return to a known split is already safe. Do not blank
     // the clipped artwork again for the remaining toolbar click delay.
-    if mode == .webpage && now < previewUntil { protectUntil = 0 }
+    if mode == .webpage && (now < previewUntil || (reopeningUntil.map { now <= $0 } ?? false)) {
+      protectUntil = 0
+      navigationHeld = false
+    }
     if mode != .standard { previewUntil = 0 }
+    if let until = reopeningUntil, now > until { reopeningUntil = nil }
     if now < protectUntil || now < previewUntil {
       return (true, nil)
     }
@@ -337,12 +401,26 @@ struct PaneGuard {
     guard mode == .webpage, var layout = split else {
       return (false, nil)
     }
+    // The original ratio and a temporary zero can arrive out of order.
+    // A third, different saved position means the host moved again even
+    // if input monitoring missed that press (for example on activation).
+    if !divider.dragging, divider.atRightStop || reopeningUntil != nil,
+      let original = beforeDrag,
+      abs(layout.divider(width, sidebar) - original.divider(width, sidebar)) >= 8,
+      width - 320 - layout.divider(width, sidebar) >= 8
+    {
+      divider = DividerGuard()
+      reopeningUntil = nil
+      beforeDrag = nil
+    }
     if let until = reopeningUntil, now <= until { divider.reopenRight() }
     reopeningUntil = nil
     closedAtRight = false
     if sidebarHidden { layout.sidebar = 0 }
+    let wasDragging = divider.dragging
     var clipped = divider.resolve(
       layout, width: width, sidebar: sidebar, down: down, pointer: pointer, cursor: cursor)
+    if !wasDragging && divider.dragging { beforeDrag = layout }
     if let measured = divider.side { sidebarHidden = measured == 0 }
     if sidebarHidden { clipped?.inset = 0 }
     return (false, clipped)
@@ -385,7 +463,7 @@ final class PaneReader {
        END FROM settings WHERE scope='electron-owner-atoms:signed-out' AND key='sidebar-width')
 
     """
-  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat)? {
+  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat, measured: Bool)? {
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else {
       return nil
@@ -397,9 +475,9 @@ final class PaneReader {
       sqlite3_column_type(stmt, 1) == SQLITE_NULL ? nil : WebSplit(sqlite3_column_double(stmt, 1))
     let width = sqlite3_column_double(stmt, 2)
     // A default menu width is not evidence for moving the web mask.
-    guard (180...620).contains(width) else { return (mode, ratio, 280) }
+    guard (180...620).contains(width) else { return (mode, ratio, 280, false) }
     ratio?.useSavedSidebar(CGFloat(width))
-    return (mode, ratio, CGFloat(width))
+    return (mode, ratio, CGFloat(width), true)
   }
   let file: URL
   private var stamp: [Date?]?
@@ -441,7 +519,9 @@ final class PaneReader {
     guard let updated = Self.read(db) else { return last }
     last = updated.mode
     split = updated.split
-    sidebar = updated.sidebar
+    // Keep the last valid width for navigation only. A split without
+    // measured sidebar metadata still uses the conservative 48 pt gap.
+    if updated.measured { sidebar = updated.sidebar }
     stamp = dates
     return last
   }
