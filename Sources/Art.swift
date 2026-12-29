@@ -37,8 +37,14 @@ final class Wallpaper {
     trim = CAGradientLayer()
   private let canvas = CALayer()
   private let exclusion = CAShapeLayer()
-  private var cutout: CGRect?
-  var miniActive: Bool { cutout != nil }
+  private struct Mini {
+    let pane: Pane
+    let split: WebSplit?
+    let hole: CGRect
+  }
+  private var mini: Mini?
+  private var cutout: CGRect? { webWallpaper ? nil : mini?.hole }
+  var miniActive: Bool { mini != nil }
   var last: Int?
   var clip: String = ""
   private(set) var modeShown = Pane.standard
@@ -46,7 +52,7 @@ final class Wallpaper {
   private(set) var hideCount = 0
   var webWallpaper = false {
     didSet {
-      if webWallpaper != oldValue && modeShown == .webpage { repaint() }
+      if webWallpaper != oldValue && (modeShown == .webpage || miniActive) { repaint() }
     }
   }
   var style = WallpaperStyle.reading {
@@ -59,8 +65,11 @@ final class Wallpaper {
   private func repaint() {
     // Don't raise a parked panel when changing preferences from the menu.
     guard visible, let id = last else { return }
-    guard allowed(modeShown, webSplit) else { return hide() }
-    paint(Target(number: id, rect: panel.frame), clip, modeShown, webSplit)
+    let mode = mini.map { webWallpaper ? Pane.webpage : $0.pane } ?? modeShown
+    let split = mini.map { $0.split } ?? webSplit
+    guard allowed(mode, split) else { return hide() }
+    if miniActive { syncMiniMask() }
+    paint(Target(number: id, rect: panel.frame), clip, mode, split)
   }
   private var webSplit: WebSplit?
   private var appliedStyle: WallpaperStyle?
@@ -260,43 +269,49 @@ final class Wallpaper {
     exclusion.path = path
     canvas.mask = exclusion
   }
-  func endMini() {
-    guard miniActive else { return }
+  private func syncMiniMask() {
+    guard cutout != nil || canvas.mask != nil else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    cutout = nil
-    canvas.mask = nil
-    note("browser mini mask cleared")
+    if let hole = cutout {
+      setMiniMask(hole, bounds: panel.contentView!.bounds)
+    } else {
+      canvas.mask = nil
+    }
     CATransaction.commit()
   }
-  // Keep the full-size artwork on its original host, and cut the browser
-  // out of both the image and wash. No ordering between child windows.
+  func endMini() {
+    guard miniActive else { return }
+    mini = nil
+    syncMiniMask()
+    note("browser mini ended")
+  }
+  // The native shell can be much larger than the page being animated in it.
+  // Keep the web layer stationary while tint is enabled, even if a delayed
+  // pane snapshot reports chat. Only original-color mode needs an exclusion.
   func showMini(_ host: Target, _ name: String, _ mode: Pane, split: WebSplit?, hole: CGRect) {
     guard !hole.isEmpty, !hole.isNull else { return hide() }
     let held = last == host.number && modeShown == .webpage ? webSplit : nil
     let safe = mode == .webpage ? (held ?? split) : nil
     let active = miniActive
-    show(host,name,mode,split:safe,excluding:hole)
+    let oldHole = cutout
+    mini = Mini(pane: mode, split: safe, hole: hole)
+    if oldHole != cutout { syncMiniMask() }
+    present(host, name, webWallpaper ? .webpage : mode, split: safe)
     if !active && miniActive && visible && last == host.number && trim.opacity == 1 {
-      note("browser mini mask active on host")
+      note(canvas.mask == nil ? "browser mini continuous web layer" : "browser mini original colors")
     }
   }
-  func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil,
-            excluding hole: CGRect? = nil) {
+  func show(_ w: Target, _ name: String, _ mode: Pane = .standard, split: WebSplit? = nil) {
+    endMini()
+    present(w, name, mode, split: split)
+  }
+  private func present(_ w: Target, _ name: String, _ mode: Pane, split: WebSplit?) {
     guard allowed(mode, split) else { return hide() }
     guard
       !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     else { return hide() }
-    if let hole = hole {
-      if cutout != hole || panel.frame != w.rect {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        cutout = hole
-        setMiniMask(hole,bounds:CGRect(origin:.zero,size:w.rect.size))
-        CATransaction.commit()
-      }
-    } else { endMini() }
     resume()
     paint(w, name, mode, mode == .webpage ? split : nil)
     restoreOpacity()
@@ -332,6 +347,17 @@ final class Wallpaper {
     }
   }
   private func restoreOpacity() {
+    // A navigation fade can still be running after a rapid toggle. The web
+    // layer is already dimmed. It must never fade in again for each card.
+    if visible && webWallpaper && modeShown == .webpage {
+      guard trim.opacity != 1 || trim.animation(forKey: "return") != nil else { return }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      trim.removeAnimation(forKey: "return")
+      trim.opacity = 1
+      CATransaction.commit()
+      return
+    }
     if visible && trim.opacity == 0 {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -348,8 +374,10 @@ final class Wallpaper {
     let gentle = mode == .start
     let through = mode == .webpage && webWallpaper
     if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode
-      && appliedStyle == style && appliedWebWallpaper == through && split == webSplit
+      && appliedStyle == style && appliedWebWallpaper == through && (through || split == webSplit)
     {
+      // Preserve the last split for toggling back without re-laying out the full canvas.
+      webSplit = split
       return
     }
     CATransaction.begin()

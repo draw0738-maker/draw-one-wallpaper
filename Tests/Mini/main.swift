@@ -117,7 +117,8 @@ DispatchQueue.main.async {
     exit(1)
   }
 
-  func pixels(_ excluded: CGRect?, webLimit: CGFloat? = nil) {
+  @discardableResult
+  func pixels(_ excluded: CGRect?, webLimit: CGFloat? = nil) -> Data {
     let w = Int(host.rect.width)
     let h = Int(host.rect.height)
     let ctx = CGContext(
@@ -146,7 +147,9 @@ DispatchQueue.main.async {
     if webLimit == nil && (excluded?.height ?? 0) < host.rect.height / 2 {
       verify(lower > 500, "bottom-right portrait missing or mask upside down")
     }
+    return Data(bytes: bytes, count: w * h * 4)
   }
+  var matched = 0, masked = 0, toggles = 0
   var split = WebSplit(0.5)!
   split.useSavedSidebar(256)
   var frames = 0
@@ -160,14 +163,37 @@ DispatchQueue.main.async {
         art.webWallpaper = through
         art.show(host, name, .webpage, split: split)
         sync()
+        let reference = through ? pixels(nil) : nil
         let hides = art.hideCount
         for action in ["compact", "expand", "compact", "square", "wide", "landscape", "right"] {
           verify(helper.ask(action) == id, "host changed")
-          let rows = Target.onScreen()
-          let ourRows = rows.filter {
-            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+          let (width, cardHeight, dx) = geometry(action)
+          let requested = CGRect(x: host.rect.maxX + dx - width, y: height - host.rect.maxY,
+                                 width: width, height: cardHeight)
+          // AppKit can acknowledge a resize before WindowServer publishes both
+          // children. Gate only on raw fixture bounds, never on production output.
+          let deadline = uptimeNow() + 0.6
+          var rows = [[String: Any]]()
+          var ourRows = [[String: Any]]()
+          var delays = 0
+          while true {
+            rows = Target.onScreen()
+            ourRows = rows.filter {
+              ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+              && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+            }
+            let ids = ourRows.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue }
+            let actual = ourRows.prefix(2).compactMap { row -> CGRect? in
+              guard let b = row[kCGWindowBounds as String] as? NSDictionary else { return nil }
+              return CGRect(dictionaryRepresentation: b)
+            }
+            if ids.count == 3 && Set(ids).count == 3 && ids.last == id &&
+                actual == [requested, requested] { break }
+            if delays == 0 { note("Waiting for \(action) fixture \(requested), observed \(actual)") }
+            verify(uptimeNow() < deadline, "fixture geometry unavailable " + action)
+            delays += 1
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
           }
-          verify(ourRows.count >= 3, "expected host and both children")
           let selected = Target.focus(pid, rows, height: height, retaining: id)
           guard let original = selected.previewHost, original.number == id,
             let hole = Target.miniCutout(pid, host: original, rows: rows, height: height)
@@ -175,13 +201,12 @@ DispatchQueue.main.async {
             note("FAIL preview host or exclusion " + action)
             exit(1)
           }
-          let (width, cardHeight, dx) = geometry(action)
           let expected = CGRect(
             x: host.rect.width + dx - width + 66,
             y: host.rect.height - cardHeight + 66, width: width - 132, height: cardHeight - 132
           )
           .intersection(CGRect(origin: .zero, size: host.rect.size))
-          verify(hole.contains(expected), "card extends beyond mask")
+          verify(hole.contains(expected), "\(action) expected \(expected) outside mask \(hole)")
           if action == "square" {
             let children = ourRows.filter {
               ($0[kCGWindowNumber as String] as? NSNumber)?.intValue != id
@@ -201,9 +226,17 @@ DispatchQueue.main.async {
             verify(fresh.previewHost?.number == id && fresh.main == nil, "wrong initial target")
           }
           let mode: Pane = (through || style == .illustration) ? .webpage : .standard
-          art.suspend()
-          for _ in 0..<12 {
-            art.showMini(original, name, mode, split: split, hole: hole)
+          if !through || action == "expand" { art.suspend() }
+          let decodeCount = art.decodes
+          for tick in 0..<12 {
+            // While the card shrinks, pane state can lag or oscillate.
+            let stale = through && (tick % 2 == 1)
+            art.showMini(original, name, stale ? .standard : mode, split: stale ? nil : split, hole: hole)
+            if through {
+              verify(art.modeShown == .webpage && art.decodes == decodeCount,
+                     "mini changed the web surface")
+              verify(art.trim.animation(forKey: "return") == nil, "unexpected opacity fade")
+            }
             verify(
               art.last == id && art.panel.frame == host.rect && art.miniActive && art.visible
                 && art.trim.opacity == 1 && art.hideCount == hides, "lost wallpaper while minimized"
@@ -213,7 +246,23 @@ DispatchQueue.main.async {
           }
           sync()
           let limit = !through && mode == .webpage ? split.width(in: host.rect.width) : nil
-          pixels(expected, webLimit: limit)
+          if let reference = reference {
+            verify(pixels(nil) == reference, "moving shell left a patch in the web layer")
+            matched += 1
+            if action == "right" {
+              // Current pane snapshot says chat. Change the preference while
+              // retaining this card, without another showMini call.
+              art.webWallpaper = false
+              verify(art.miniActive && art.modeShown == .standard, "stale web pane after toggle")
+              pixels(expected)
+              art.webWallpaper = true
+              verify(art.miniActive && pixels(nil) == reference, "leftover exclusion after toggle")
+              toggles += 2
+            }
+          } else {
+            pixels(expected, webLimit: limit)
+            masked += 1
+          }
           parkedPixels += 1
         }
         verify(helper.ask("main") == id, "restore changed host")
@@ -222,7 +271,8 @@ DispatchQueue.main.async {
         if through || style == .illustration {
           verify(
             art.visible && art.last == id && art.hideCount == hides, "lost wallpaper on restore")
-          pixels(nil, webLimit: through ? nil : split.width(in: host.rect.width))
+          let after = pixels(nil, webLimit: through ? nil : split.width(in: host.rect.width))
+          if let reference = reference { verify(after == reference, "changed layer after reopen") }
         } else {
           verify(!art.visible, "reading web should be clear")
         }
@@ -233,7 +283,9 @@ DispatchQueue.main.async {
   art.hide()
   helper.stop()
   verify(frames == 672 && restored == 8 && parkedPixels == 56, "coverage")
-  note("PASS attached browser: 672 held frames, 56 mask pixel checks, 8 restores")
+  verify(matched == 28 && masked == 28 && toggles == 8, "incomplete tint coverage")
+  note("PASS 28 identical web layers, 28 original-color exclusions, 8 live toggles")
+  note("PASS attached browser: 672 held frames, 56 layer pixel checks, 8 restores")
   exit(0)
 }
 app.run()

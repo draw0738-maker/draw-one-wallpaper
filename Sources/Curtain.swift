@@ -605,14 +605,14 @@ final class Tracker {
         sidebar: pane.sidebar, pointer: pointer, now: now, cursor: pressRole,
         windowOrigin: target.rect.origin)
       if result.waiting {
+        // Toolbar clicks may precede the first preview row or the saved split.
+        // There is no divider to wait for on an already tinted web surface.
+        if wallpaper.webWallpaper && wallpaper.last == target.number && wallpaper.modeShown == .webpage {
+          wallpaper.show(target, palette, .webpage, split: pane.split)
+          styles.showContext(.webpage,canSplit:pane.split != nil)
+          return
+        }
         if wallpaper.miniActive && layout.leavingPreview(now: now) {
-          if wallpaper.webWallpaper {
-            // A stale chat snapshot can persist during expansion. Keep the
-            // low-density web style until the new arrangement is known.
-            wallpaper.show(target,palette,.webpage,split:pane.split)
-            styles.showContext(.webpage,canSplit:pane.split != nil)
-            return
-          }
           wallpaper.endMini()
           if wallpaper.holdWeb(target) { return }
         }
@@ -658,20 +658,28 @@ final class Tracker {
         return
       }
       if let host = focus.previewHost {
-        // Never raise the paper over the preview, or attach the paper to it.
-        // Keep the same host and its measured split until the popup goes away.
+        // Only the main window owns the wallpaper, even during a card animation.
         let down = NSEvent.pressedMouseButtons & 1 != 0
         if trackedWindow != host.number {
           mask = SplitMask()
           layout = PaneGuard()
           trackedWindow = host.number
         }
+        let stationary = lastFrame == host.rect && wallpaper.miniActive
         lastFrame = host.rect
         layout.coveredByPreview(now: now, down: down || pointer != nil)
         pauseInput(keepFold: layout.foldInProgress)
         if let hole = Target.miniCutout(a.processIdentifier, host:host, rows:rows, height:h) {
           wallpaper.showMini(host, palette, mode, split:pane.split, hole:hole)
           styles.showContext(mode,canSplit:pane.split != nil,mini:true)
+          if wallpaper.webWallpaper && wallpaper.miniActive {
+            // A moving card does not invalidate a full-size web image.
+            // Use normal foreground web cadence once the host settles.
+            webActive = true
+            background = false
+            if !stationary || down { quickUntil = now + 0.12 }
+            return
+          }
         } else {
           wallpaper.underPreview(host, rows: rows, height: h, webActive: webActive)
         }
@@ -764,7 +772,7 @@ final class Tracker {
         track(a)
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.11-r2 existing=\(tracker.seen.count)")
+      note("ready v6.6.11-r3 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

@@ -62,7 +62,7 @@ final class StyleMenu: NSObject {
   }
   private func updateFootnote() {
     if mini {
-      footnote.title = "浏览器小窗 · 小窗保持原色"
+      footnote.title = webWallpaper ? "浏览器小窗 · 整窗淡壁纸" : "浏览器小窗 · 小窗保持原色"
       return
     }
     switch context {
