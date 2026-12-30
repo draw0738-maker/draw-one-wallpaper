@@ -755,9 +755,9 @@ func splitTests(_ menu: StyleMenu, _ name: String) {
     art.show(wide, name, .webpage, split: half)
   }
   art.show(wide, name, .webpage, split: half)
-  require(!art.visible && menu.menu.items[5].title.contains("纯色"), "web reading plain")
+  require(!art.visible && menu.menu.items[8].title.contains("纯色"), "web reading plain")
   menu.menu.performActionForItem(at: 1)
-  require(art.visible && menu.menu.items[5].title.contains("插画"), "web chat switch")
+  require(art.visible && menu.menu.items[8].title.contains("插画"), "web chat switch")
   let id = art.panel.windowNumber
   let hides = art.hideCount
   let decodes = art.decodes
@@ -826,15 +826,17 @@ func styleTests() throws {
   require(menu.selection == .reading && menu.menu.items[0].state == .on, "reading default")
   let items = menu.menu.items
   require(
-    items.count == 6 && items[2].isSeparatorItem && items[4].isSeparatorItem,
+    items.count == 9 && items[2].isSeparatorItem && items[4].isSeparatorItem
+      && items[5].view?.subviews.contains(where: { $0 is NSSlider }) == true
+      && items[6].action != nil && items[7].isSeparatorItem,
     "two choices above separator")
   require(items.prefix(2).allSatisfy { $0.isEnabled && $0.action != nil }, "selectable styles")
   require(
-    !items[5].isEnabled && items[5].action == nil && items[5].image != nil, "informational footer")
+    !items[8].isEnabled && items[8].action == nil && items[8].image != nil, "informational footer")
   for (mode, hint) in [(Pane.webpage, "隐藏"), (.reading, "减淡"), (.start, "新标签页"), (.standard, "聊天")]
   {
     menu.showContext(mode)
-    require(items[5].title.contains(hint) && items[5].state == .off, "context footer")
+    require(items[8].title.contains(hint) && items[8].state == .off, "context footer")
     require(
       items[0].title == WallpaperStyle.reading.title
         && items[1].title == WallpaperStyle.illustration.title, "stable item labels")
@@ -861,14 +863,14 @@ func styleTests() throws {
         switch pane {
         case .start:
           require(
-            peak() > initial + 0.25 && menu.menu.items[5].title.contains("新标签页"),
+            peak() > initial + 0.25 && menu.menu.items[8].title.contains("新标签页"),
             "new tab immediate")
         case .reading:
           require(
             peak() > initial + 0.04 && peak() <= (day ? 0.111 : 0.141), "document changes gently")
         case .webpage:
           require(
-            !art.visible && !art.panel.isVisible && menu.menu.items[5].title.contains("隐藏"),
+            !art.visible && !art.panel.isVisible && menu.menu.items[8].title.contains("隐藏"),
             "web preference only")
         case .standard: require(peak() > initial + 0.25, "chat immediate")
         }
