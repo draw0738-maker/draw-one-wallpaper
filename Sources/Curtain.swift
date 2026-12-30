@@ -919,7 +919,7 @@ final class Tracker {
         if !a.isActive && !a.isHidden { schedule() } else { reactivate(a) }
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.12-opacity existing=\(tracker.seen.count)")
+      note("ready v6.6.12-web existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

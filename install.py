@@ -121,7 +121,7 @@ def main():
                     strength = int((base / ("opacity-" + mode)).read_text().strip())
                 except (OSError, ValueError):
                     strength = 100
-                if not 0 <= strength <= 150:
+                if not 0 <= strength <= 200:
                     strength = 100
                 print(label + "壁纸浓度", f"{strength / 100:.2f}×")
             web = base / "web-wallpaper"
@@ -169,7 +169,7 @@ def main():
         started = True
         log = base / "events.log"
         for _ in range(80):
-            if log.exists() and "ready v6.6.12-opacity" in log.read_text() and loaded():
+            if log.exists() and "ready v6.6.12-web" in log.read_text() and loaded():
                 print("已安装。完全退出 Codex 后，从原图标打开。点菜单栏波浪图标可切换阅读版和插画版。")
                 return
             time.sleep(0.2)

@@ -37,6 +37,9 @@ final class Wallpaper {
   let art = CALayer(), wash = CAGradientLayer(), density = CAGradientLayer(),
     trim = CAGradientLayer()
   private let canvas = CALayer()
+  // Night highlights are almost white. Add blue only within their existing
+  // silhouette above the default strength. No page pixels are sampled.
+  private let accent = CALayer(), accentMask = CALayer()
   private let exclusion = CAShapeLayer()
   private struct Mini {
     let pane: Pane
@@ -155,6 +158,10 @@ final class Wallpaper {
     // the same full-size artwork. Its right edge anchors the portrait.
     let full = artBox(panel.contentView!.bounds.size)
     art.frame = full.offsetBy(dx: b.maxX - full.maxX, dy: 0)
+    if accent.superlayer != nil {
+      accent.frame = art.bounds
+      accentMask.frame = accent.bounds
+    }
     density.frame = b.offsetBy(dx: -art.frame.minX, dy: -art.frame.minY)
     wash.frame = b
     trim.frame = b
@@ -478,6 +485,18 @@ final class Wallpaper {
       let vivid = illustrated(mode)
       guard let plate = plate(name, soft: gentle, vivid: vivid && day) else { return hide() }
       art.contents = plate
+      if through && !day && opacityPercent > 100 {
+        if accent.superlayer == nil {
+          accent.backgroundColor = NSColor(srgbRed: 0.18, green: 0.37, blue: 0.80, alpha: 1).cgColor
+          accent.mask = accentMask
+          accentMask.contents = plate
+          art.addSublayer(accent)
+        }
+        accent.opacity = Float(opacityPercent - 100) * (style == .reading ? 0.003 : 0.005)
+      } else if accent.superlayer != nil {
+        accent.removeFromSuperlayer()
+        accentMask.contents = nil
+      }
       clip = name
       modeShown = mode
       appliedStyle = style

@@ -16,7 +16,7 @@ let menu = StyleMenu(directory: root)
 let paper = Wallpaper()
 let slider = menu.menu.items[5].view!.subviews.compactMap { $0 as? NSSlider }.first!
 let reset = menu.menu.items[6]
-require(slider.isContinuous && slider.minValue == 0 && slider.maxValue == 150, "slider bounds")
+require(slider.isContinuous && slider.minValue == 0 && slider.maxValue == 200, "slider bounds")
 require(slider.integerValue == 100 && !reset.isEnabled, "defaults")
 menu.onChange = { style in
   paper.style = style
@@ -74,6 +74,31 @@ func sample(clearFrom: Int, mini: Bool) -> (Int, Data) {
   require(spill == 0, "opacity crossed original-color mask")
   return (sum, Data(bytes: bytes, count: w*h*4))
 }
+// Compare the same premultiplied wallpaper over light and dark web pages.
+// The two text colors are fixtures, not colors sampled from a real user.
+let linear = (0...255).map { n -> Double in
+  let v = Double(n) / 255
+  return v < 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+}
+func luminance(_ r:Int, _ g:Int, _ b:Int) -> Double {
+  0.2126 * linear[r] + 0.7152 * linear[g] + 0.0722 * linear[b]
+}
+func pageStats(_ data:Data) -> (light:Int, dark:Int, contrast:Double) {
+  var light = 0, dark = 0, contrast = 100.0
+  data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+    for i in stride(from:0,to:data.count,by:4) where (i/4)%w >= edge {
+      let k = 255 - Int(bytes[i+3])
+      let r = Int(bytes[i]), g = Int(bytes[i+1]), b = Int(bytes[i+2])
+      func over(_ x:Int, _ y:Int, _ z:Int) -> Double {
+        luminance(min(255,r+x*k/255), min(255,g+y*k/255), min(255,b+z*k/255)) + 0.05
+      }
+      light += 255-k-min(r,g,b)
+      dark += max(abs(r+20*k/255-20),abs(g+25*k/255-25),abs(b+37*k/255-37))
+      contrast = min(contrast, over(255,255,255)/over(25,45,66), over(230,235,246)/over(20,25,37))
+    }
+  }
+  return (light,dark,contrast)
+}
 var cases = 0
 for name in ["Day","Night"] {
   for style in [0,1] {
@@ -100,7 +125,19 @@ for name in ["Day","Night"] {
         setValue(50)
         let half = capture().0
         setValue(150)
-        let strong = capture().0
+        let oldLimit = capture()
+        let strong = oldLimit.0
+        setValue(200)
+        let full = capture()
+        let maximum = full.0
+        if through && surface == "split" {
+          let a = pageStats(baseline.1), b = pageStats(oldLimit.1), c = pageStats(full.1)
+          require(a.light < b.light && b.light < c.light && a.dark < b.dark && b.dark < c.dark,
+                  "visible increase on both dark and light pages")
+          print("Page contrast",name,paper.style, a.contrast,b.contrast,c.contrast)
+          require(min(a.contrast,b.contrast,c.contrast) >= 4.5, "fixture body contrast")
+        }
+        require(hidden ? maximum == 0 : maximum > strong, "new maximum")
         require(hidden ? (half == 0 && strong == 0)
           : (0 < half && half < baseline.0 && baseline.0 < strong), "intensity ordering")
         restore()
@@ -113,8 +150,8 @@ for name in ["Day","Night"] {
   }
 }
 paper.hide()
-for n in ["-1", "151", "invalid"] {
+for n in ["-1", "201", "invalid"] {
   try Data(n.utf8).write(to: root.appendingPathComponent("opacity-illustration"))
   require(StyleMenu(directory: root).opacityPercent == 100, "invalid storage")
 }
-print("PASS \(cases) opacity cases, zero, half, original, 1.5x, exact reset, no spills, independent storage")
+print("PASS \(cases) opacity cases, zero, half, original, 1.5x, 2x, exact reset, no spills, independent storage")

@@ -14,15 +14,52 @@ enum WallpaperStyle: String, CaseIterable {
   }
 }
 
-// Mirror the normal AppKit tracking loop. Preview every movement but commit
+// Keep drag handling within the menu. Preview every movement but commit
 // once per drag. Keyboard and accessibility actions commit immediately.
 final class OpacitySlider: NSSlider {
   private(set) var trackingDrag = false
   var finish: (() -> Void)?
   override func mouseDown(with event: NSEvent) {
+    guard isEnabled, let window = window, let cell = cell as? NSSliderCell,
+          !trackingDrag else { return }
+    // A menu can consume subsequent drag events after NSSlider returns
+    // from mouseDown. Own this gesture up to the release in this window.
+    let start = doubleValue
+    let knob = cell.knobRect(flipped: isFlipped)
+    let point = convert(event.locationInWindow, from: nil)
+    let offset = knob.contains(point) ? point.x - knob.midX : 0
+    let margin = knob.width / 2
+    let range = max(1, bounds.width - 2 * margin)
+    func apply(_ n: Double) {
+      let value = min(maxValue, max(minValue, n.rounded()))
+      guard doubleValue != value else { return }
+      doubleValue = value
+      _ = sendAction(action, to: target)
+    }
+    func move(_ e: NSEvent) {
+      let x = convert(e.locationInWindow, from: nil).x - offset
+      let t = Double((x - bounds.minX - margin) / range)
+      apply(minValue + (maxValue - minValue) * (userInterfaceLayoutDirection == .rightToLeft ? 1 - t : t))
+    }
     trackingDrag = true
     defer { trackingDrag = false; finish?() }
-    super.mouseDown(with: event)
+    if !knob.contains(point) { move(event) }
+    var moved = false
+    while window.isVisible && self.window === window {
+      guard let e = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
+        until: Date(timeIntervalSinceNow: 0.16), inMode: .eventTracking, dequeue: true) else {
+        if NSEvent.pressedMouseButtons & 1 == 0 { break }
+        continue
+      }
+      if e.type == .keyDown {
+        if e.keyCode == 53 { apply(start); break }
+        continue
+      }
+      if e.type == .leftMouseUp && !moved && knob.contains(point) && e.locationInWindow == event.locationInWindow { break }
+      moved = true
+      move(e)
+      if e.type == .leftMouseUp { break }
+    }
   }
 }
 
@@ -50,7 +87,7 @@ final class StyleMenu: NSObject, NSMenuDelegate {
     for style in WallpaperStyle.allCases {
       let raw = try? String(contentsOf: opacityFile(style), encoding: .utf8)
       let n = raw.flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 100
-      stored[style] = (0...150).contains(n) ? n : 100
+      stored[style] = (0...200).contains(n) ? n : 100
     }
     opacityPercent = stored[selection] ?? 100
     let group = NSView(frame: NSRect(x: 0, y: 0, width: 250, height: 76))
@@ -69,16 +106,16 @@ final class StyleMenu: NSObject, NSMenuDelegate {
     readout.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
     group.addSubview(readout)
     label("全透明", 15, 2, 60)
-    label("默认", 129, 2, 60, .center)
-    label("更浓", 188, 2, 47, .right)
+    label("默认", 95, 2, 60, .center)
+    label("2.00×", 182, 2, 53, .right)
     slider.minValue = 0
-    slider.maxValue = 150
+    slider.maxValue = 200
     slider.isContinuous = true
     slider.altIncrementValue = 5
     slider.target = self
     slider.action = #selector(adjustOpacity(_:))
     slider.finish = { [weak self] in self?.commitOpacity() }
-    slider.toolTip = "向左更透明，向右更浓。1.00× 保留原效果，两个模式分别记忆。"
+    slider.toolTip = "向左更透明，向右更浓，最高 2.00×。1.00× 保留原效果，两个模式分别记忆。"
     group.addSubview(slider)
     let control = NSMenuItem(title: "壁纸透明度", action: nil, keyEquivalent: "")
     control.view = group
@@ -173,19 +210,20 @@ final class StyleMenu: NSObject, NSMenuDelegate {
       footnote.title = "壁纸全透明 · 拖动滑块恢复"
       return
     }
+    let webEffect = opacityPercent > 100 ? "整窗增强壁纸" : "整窗淡壁纸"
     if mini {
-      footnote.title = webWallpaper ? "浏览器小窗 · 整窗淡壁纸" : "浏览器小窗 · 小窗保持原色"
+      footnote.title = webWallpaper ? "浏览器小窗 · " + webEffect : "浏览器小窗 · 小窗保持原色"
       return
     }
     if pending {
-      footnote.title = webWallpaper ? "确认分栏中 · 整窗淡壁纸" : "确认分栏中 · 网页保持原色"
+      footnote.title = webWallpaper ? "确认分栏中 · " + webEffect : "确认分栏中 · 网页保持原色"
       return
     }
     switch context {
     case .webpage:
       let label = agents ? "子智能体" : "网页"
       if webWallpaper {
-        footnote.title = label + " · 整窗淡壁纸"
+        footnote.title = label + " · " + webEffect
         return
       }
       footnote.title = !canSplit ? label + " · 已隐藏壁纸" :
