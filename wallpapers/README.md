@@ -1,6 +1,6 @@
 # Draw · 壁纸目录
 
-[下载「鲸鱼娘」v6.6.7 稳定版素材包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.7/Draw-One-Wallpaper-Whale-Ink.zip) · [Codex 界面预览](../README.md)
+[下载「鲸鱼娘」v6.6.11 稳定版素材包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.11/Draw-One-Wallpaper-Whale-Ink.zip) · [Codex 界面预览](../README.md)
 
 每套壁纸可独立使用。选择 PNG 设置桌面或应用背景，选择 MP4 导入支持视频的应用。自动开场和分栏避让需要对应应用的适配。
 

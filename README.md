@@ -1,10 +1,12 @@
 # Draw · 一张壁纸
 
-> **v6.6.11 测试分支 · 修订 4b**。网页和子智能体面板共用透出开关。收放右侧栏时，读到新布局即可更新壁纸。调整日夜渐变，给正文留出更多空间。开启网页透出后，内置浏览器在分栏和小窗之间切换时共用一张淡壁纸，避免小窗周围出现矩形空白。保留星鲸开场。安装前请看[测试范围](docs/TECHNICAL.md#复测)。正式版和独立素材包仍为 [v6.6.7](https://github.com/draw0738-maker/draw-one-wallpaper/releases/tag/v6.6.7)，使用上一版动画。
+> **[v6.6.11 正式版](https://github.com/draw0738-maker/draw-one-wallpaper/releases/tag/v6.6.11) · 星鲸开场**　从原图标打开 Codex，小鲸鱼带着星光游过线稿。约 11 秒后转为静态壁纸，点击可跳过。支持日夜切换、两种壁纸浓度、浏览器小窗与子智能体面板。
+>
+> **[下载 macOS 助手源码包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.11/Codex-Whale-Ink-v6.6.11.zip)**　·　[只下载日夜壁纸和动画](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.11/Draw-One-Wallpaper-Whale-Ink.zip)　·　[安装与升级](docs/INSTALL.md)
 
 日夜壁纸和动态素材，按主题收录。想换桌面可以直接下载 PNG，支持视频背景的应用可以导入 MP4。每套壁纸单独打包。
 
-**[浏览壁纸目录](wallpapers/README.md)**　·　[下载稳定版素材包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.7/Draw-One-Wallpaper-Whale-Ink.zip)　·　[查看全部发布](https://github.com/draw0738-maker/draw-one-wallpaper/releases)
+**[浏览壁纸目录](wallpapers/README.md)**　·　[下载校验值](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.11/SHA256SUMS.txt)　·　[查看全部发布](https://github.com/draw0738-maker/draw-one-wallpaper/releases)
 
 ## 01　鲸鱼娘 · Whale Ink
 
@@ -13,13 +15,13 @@
 | [![晨雾壁纸](films/Day.png)](films/Day.png) | [![暮蓝壁纸](films/Night.png)](films/Night.png) |
 | [PNG 原图](films/Day.png) · [MP4 动画](films/Day.mp4) · [动态预览](films/Day.webp) | [PNG 原图](films/Night.png) · [MP4 动画](films/Night.mp4) · [动态预览](films/Night.webp) |
 
-上表链接指向本分支的素材，可在文件页下载原文件。解压稳定版素材包也可直接使用，无需安装助手。两张 PNG 原图为 1672 × 941，MP4 为 2560 × 1440、11 秒无声开场，本分支另附 1280 × 720、15 帧/秒的 WebP 预览。桌面背景可在系统设置中选择 PNG。视频与 WebP 能否播放取决于目标应用。
+日夜素材包可独立使用。两张 PNG 原图为 1672 × 941，可在系统设置中设为桌面背景。MP4 是 2560 × 1440、11 秒的无声开场。WebP 预览为 1280 × 720、15 帧/秒。是否支持动态背景取决于目标应用。
 
 ## 可选扩展 · macOS 上的 Codex
 
 从平时的 Codex 图标启动，画面与原窗口对齐，线稿从发梢、花瓣和眼睛逐渐显色，小鲸拖着星光游向吊坠，最后淡入壁纸。浅色用「晨雾」，深色用「暮蓝」。目前只有这款扩展提供自动开场、网页分栏避让与阅读淡化。
 
-**[下载 v6.6.11 测试分支 ZIP](https://github.com/draw0738-maker/draw-one-wallpaper/archive/refs/heads/fix/mini-browser-v6.6.11.zip)**　·　[安装与卸载](docs/INSTALL.md)　·　[实现与测试](docs/TECHNICAL.md)
+**[下载 v6.6.11 助手源码包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.11/Codex-Whale-Ink-v6.6.11.zip)**　·　[安装与卸载](docs/INSTALL.md)　·　[实现与测试](docs/TECHNICAL.md#复测)
 
 ### Codex 对话界面预览
 
@@ -44,10 +46,12 @@
 只想要图片或视频，直接点上表下载即可。要随 Codex 自动播放，需要在 Mac 上安装一次助手。
 
 1. 安装 Apple 命令行工具。已有 Xcode 或 Command Line Tools 可跳过。首次安装在终端运行 `xcode-select --install`，等安装结束。
-2. 下载并解压 [测试分支 ZIP](https://github.com/draw0738-maker/draw-one-wallpaper/archive/refs/heads/fix/mini-browser-v6.6.11.zip)，检查源码后双击 `Install.command`。也可在解压目录运行 `python3 install.py install`。无需 sudo。
-3. 保存工作，按 ⌘Q 完全退出 Codex，再点原图标。点击画面可以跳过动画，切回已打开的窗口不会重播。
+2. 下载并解压 [助手源码包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.11/Codex-Whale-Ink-v6.6.11.zip)。首次安装可先运行 `python3 install.py check`，确认后双击 `Install.command`。已经安装过的用户请先按[升级说明](docs/INSTALL.md#升级已有安装)归档旧版。
+3. 保存工作，按 ⌘Q 完全退出 Codex，再点原图标。切回已经打开的窗口不会重播。
 
-项目提供本地编译的源码包。已在 Apple 芯片的 Mac 上测试。系统若阻止运行，请先查看[安装说明](docs/INSTALL.md)。Windows 和 Linux 可以使用图片、视频和 WebP。
+想看演示里的效果，可在波浪菜单选择「插画版」，勾选「网页与子智能体透出壁纸」。查看网页、图片和视频原色时可取消勾选。宣传片中的小汐和互动动作仅用于演示，安装包不附带桌宠。
+
+助手在本地编译，已在 Apple 芯片的 Mac 上测试。系统若阻止运行，请先查看[安装说明](docs/INSTALL.md)。Windows 和 Linux 可以使用图片、视频和 WebP。
 
 ### 窗口里的效果
 

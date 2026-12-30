@@ -837,7 +837,18 @@ final class Tracker {
         guard let self = self else { return }
         self.wallpaper.webWallpaper = self.styles.webWallpaper
         self.wallpaper.style = style
-        if let a = self.current { self.track(a) }
+        guard let a = self.current else { return }
+        if a.isActive {
+          self.track(a)
+        } else if !self.wallpaper.visible {
+          // Turning off web tint can hide the entire panel. The menu may
+          // still have focus when it is turned on again. Only reseat it
+          // below other apps if the host and stacking order are unambiguous.
+          self.palette = Palette.current()
+          self.lastPalette = uptimeNow()
+          self.seedBackground(a)
+          self.schedule()
+        }
       }
       // NSWorkspace can publish the frontmost PID before didActivate.
       // Re-read it on the main loop and discard stale callbacks.
@@ -885,7 +896,7 @@ final class Tracker {
         if !a.isActive && !a.isHidden { schedule() } else { reactivate(a) }
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.11-r4b existing=\(tracker.seen.count)")
+      note("ready v6.6.11-r4c existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

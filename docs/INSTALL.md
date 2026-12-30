@@ -34,7 +34,7 @@ python3 install.py status
 
 从原图标打开 Codex，点 macOS 菜单栏的波浪图标，选择「阅读版」或「插画版」。系统不支持波浪图标时会显示「鲸」。菜单上方两项可以点击，勾号表示当前选择。中间的「网页与子智能体透出壁纸」可直接勾选，最底部带 ⓘ 的灰字显示当前效果。聊天和新标签页都能直接看到变化，无需重启。完全退出 Codex 后菜单收起。
 
-- **阅读版（默认）**延续 v6.4 的淡化效果，适合长对话和数据表格。
+- **阅读版（默认）**降低聊天正文和新标签页上的壁纸浓度，适合长对话和数据表格。
 - **插画版**突出右侧的人物和发饰，正文和输入区淡化。窗口越窄，右侧可用空间越小，画面也会相应收淡。
 
 两种效果都沿用同一套日夜开场。打开文件、代码或审阅页会自动淡化，两版在这些页面的差别较小。关闭网页后恢复普通聊天壁纸。
@@ -47,7 +47,14 @@ python3 install.py status
 python3 install.py install --style illustration
 ```
 
-使用 `python3 install.py status` 可查看已保存的选择。助手目录内的 `appearance-style` 保存聊天模式，`web-wallpaper` 保存网页开关。从旧版升级时，先用旧版安装器执行 `python3 install.py uninstall` 归档旧版，再安装新版。旧版的偏好也会归档，安装后可以重新选择。
+使用 `python3 install.py status` 可查看已保存的选择。助手目录内的 `appearance-style` 保存聊天模式，`web-wallpaper` 保存网页开关。
+
+## 升级已有安装
+
+1. 在旧版解压目录运行 `python3 install.py status`，记下样式和网页透出选择。缺少原目录时，可从 [历史版本](https://github.com/draw0738-maker/draw-one-wallpaper/releases) 下载对应版本的助手源码包。
+2. 在新版解压目录运行 `python3 install.py check`。通过后回到旧版目录执行 `python3 install.py uninstall`，保留终端打印的备份位置。
+3. 在新版目录双击 `Install.command` 或按上文选择插画版安装。启动后在波浪菜单恢复自己的偏好。默认使用阅读版，网页与子智能体透出关闭。
+4. 如需回退，先在新版目录运行卸载命令，再用原版源码包重新安装。不要同时启动两个助手。
 
 ## 可选配色
 

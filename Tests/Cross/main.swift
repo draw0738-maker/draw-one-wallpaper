@@ -107,6 +107,31 @@ DispatchQueue.main.async {
     previousCover = cover
   }
   note("PASS cold seat behind foreground cover and direct return")
+  do {
+    let id = host.ask("front")
+    let cover = other.ask("front")
+    let blocked = orderedRows(front:cover,back:id)
+    guard let t = Target.find(pid,id,blocked,height:h) else { note("FAIL no parked host"); exit(1) }
+    for name in ["Day", "Night"] {
+      for style in WallpaperStyle.allCases {
+        art.style = style
+        for _ in 0..<3 {
+          art.webWallpaper = true
+          check(art.seed(t,name,.webpage,split:nil,height:h), "menu failed to reseat")
+          let rows = Target.onScreen()
+          check(art.parked && art.visible && art.trim.opacity == 1 && art.panel.level == .normal &&
+                Target.seated(art.panel.windowNumber,t,rows,height:h) &&
+                Target.front(pid,rows,height:h) == nil,"menu exposed active cover")
+          art.webWallpaper = false
+          check(!art.visible && !art.panel.isVisible,"disabled tint left residue")
+          check(!art.seed(t,name,.webpage,split:nil,height:h),"full pane must retain original colors")
+        }
+      }
+    }
+    art.style = .reading
+    previousCover = cover
+    note("PASS 12 background web tint restores behind another process")
+  }
   let initialHides = art.hideCount
   for i in 0..<20 {
     let id = host.ask("front")

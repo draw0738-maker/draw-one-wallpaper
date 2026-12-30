@@ -52,6 +52,14 @@ func insetLeft(_ cmd: String, _ width: CGFloat) -> CGFloat? {
   if cmd == "left" { return 180 }
   return nil
 }
+func previewRect(_ cmd: String, in base: CGRect) -> CGRect {
+  if let x = insetLeft(cmd, base.width) {
+    return CGRect(x: base.minX + x, y: base.maxY - 364, width: 532, height: 360)
+  }
+  let w: CGFloat = cmd == "big" ? 892 : 532
+  let h: CGFloat = cmd == "big" ? 817 : (cmd == "small" ? 457 : 384)
+  return CGRect(x: base.maxX - w + 48, y: base.maxY - h - 32, width: w, height: h)
+}
 func child() {
   let bounds = NSScreen.screens.max { $0.frame.width < $1.frame.width }!.visibleFrame
   let large = bounds.width > 2000
@@ -66,15 +74,7 @@ func child() {
       preview.orderOut(nil)
       host.orderFrontRegardless()
     } else {
-      let r: CGRect
-      if let x = insetLeft(cmd, base.width) {
-        r = CGRect(x: base.minX + x, y: base.maxY - 360 - 4, width: 532, height: 360)
-      } else {
-        let w: CGFloat = cmd == "big" ? 892 : 532
-        let h: CGFloat = cmd == "big" ? 817 : (cmd == "small" ? 457 : 384)
-        r = CGRect(x: base.maxX - w + 48, y: base.maxY - h - 32, width: w, height: h)
-      }
-      preview.setFrame(r, display: true)
+      preview.setFrame(previewRect(cmd, in: base), display: true)
       preview.orderFrontRegardless()
     }
     sync()
@@ -103,8 +103,8 @@ final class Child {
     process.waitUntilExit()
   }
 }
-// WindowServer can publish the child reply before it publishes its
-// z-order. Check fixture IDs and external obstruction independently.
+// A reused window can still have the previous frame after the child replies.
+// Wait for the raw WindowServer bounds and order in the very same snapshot.
 // Never retry based on the helper's choice of target, opacity or clip.
 func snapshot(_ child: Child, action: String, front: Int, host: Int, rect: CGRect, height: CGFloat)
   -> [[String: Any]]
@@ -117,10 +117,15 @@ func snapshot(_ child: Child, action: String, front: Int, host: Int, rect: CGRec
     var found = false, blocked = false
     for row in rows {
       guard let id = (row[kCGWindowNumber as String] as? NSNumber)?.intValue else { continue }
-      if id == front { found = true }
+      if id == front {
+        found = true
+        guard let b = row[kCGWindowBounds as String] as? NSDictionary,
+          let raw = CGRect(dictionaryRepresentation: b), raw == area
+        else { break }
+      }
       if id == host {
         if found && !blocked {
-          if attempts > 0 { note("Fixture restored order after \(attempts) retries in \(action)") }
+          if attempts > 0 { note("Fixture reached frame and order after \(attempts) retries in \(action)") }
           return rows
         }
         break
@@ -134,10 +139,14 @@ func snapshot(_ child: Child, action: String, front: Int, host: Int, rect: CGRec
       { blocked = true }
     }
     attempts += 1
-    note("Fixture not foreground \(action) frontSeen=\(found) foreignOverlap=\(blocked)")
-    verify(child.ask(action) == front,"fixture identity changed")
+    if found && !blocked {
+      // Poll pending geometry without moving the test window again.
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    } else {
+      verify(child.ask(action) == front, "fixture identity changed")
+    }
   } while uptimeNow() < finish
-  note("FAIL fixture failed to establish foreground \(action)")
+  note("FAIL fixture failed to establish frame and order \(action)")
   exit(1)
 }
 DispatchQueue.main.async {
@@ -179,11 +188,11 @@ DispatchQueue.main.async {
           if shown { art.suspend() }
           for size in ["big", "small", "short", "internal", "left"] {
             let hoverID = helper.ask(size)
-            guard let fixture = Target.visible(pid, hoverID) else {
-              note("FAIL missing fixture")
-              exit(1)
-            }
-            let rows = snapshot(helper, action:size, front:hoverID, host:hostID, rect:fixture.rect, height:height)
+            let requested = previewRect(size, in: host.rect)
+            let rows = snapshot(helper, action: size, front: hoverID, host: hostID,
+                                rect: requested, height: height)
+            verify(Target.find(pid, hoverID, rows, height: height)?.rect == requested,
+                   "missing fixture or wrong popup bounds for \(size)")
             let frame = Target.focus(pid, rows, height: height)
             verify(
               frame.main == nil && frame.previewHost?.number == hostID, "preview target \(size)")

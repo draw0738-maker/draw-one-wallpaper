@@ -170,7 +170,7 @@ final class Wallpaper {
         let peak = clip == "Day" ? 0.43 + space * 0.35 : 0.34 + space * 0.19
         let levels: [CGFloat] =
           clip == "Day"
-          ? [0.067, 0.055, 0.10, 0.16, 0.21, peak, peak + 0.03]
+          ? [0.067, 0.055, 0.092, 0.122, 0.155, peak, peak + 0.03]
           : [0.10, 0.075, 0.095, 0.155, 0.19, peak, peak + 0.025]
         density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
         density.locations = [0, 0.12, 0.26, max(0.4,edge-0.15),edge,edge+blend,1]
@@ -183,7 +183,7 @@ final class Wallpaper {
       let edgeAlpha = clip == "Day" ? 0.40 + 0.48 * room : 0.32 + 0.23 * room
       let levels: [CGFloat] =
         clip == "Day"
-        ? [0.066, 0.052, 0.102, 0.174, 0.225, edgeAlpha, edgeAlpha + 0.04]
+        ? [0.066, 0.052, 0.095, 0.125, 0.155, edgeAlpha, edgeAlpha + 0.04]
         : [0.11, 0.078, 0.10, 0.165, 0.21, edgeAlpha, edgeAlpha + 0.03]
       density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
       density.locations = [0, 0.26, 0.46, max(0.47, edge - 0.10), edge, edge + blend, 1]
@@ -458,10 +458,11 @@ final class Wallpaper {
       appliedStyle = style
       appliedWebWallpaper = through
       if vivid && gentle {
-        trim.colors = [0.16, 0.48, 1, 1, 0.45, 0.14].map {
+        // Leave the lower edge of new tabs clear for the composer.
+        trim.colors = [0.14, 0.26, 1, 1, 0.45, 0.14].map {
           NSColor.black.withAlphaComponent($0).cgColor
         }
-        trim.locations = [0, 0.12, 0.25, 0.87, 0.93, 1]
+        trim.locations = [0, 0.20, 0.28, 0.87, 0.93, 1]
       } else if vivid {
         trim.colors = [0.10, 0.20, 0.23, 1, 1, 0.21, 0.12].map {
           NSColor.black.withAlphaComponent($0).cgColor
@@ -489,6 +490,8 @@ final class Wallpaper {
             : [0.097, 0.064, 0.024, 0.036, 0.052]
       wash.colors = tints.map { hue.withAlphaComponent($0).cgColor }
       if !vivid {
+        // Keep the reading preset quieter even where the illustrated
+        // gradient moves outward to protect a narrow column.
         let alphas: [CGFloat] =
           mode == .reading && style == .illustration
           ? (day
@@ -500,11 +503,11 @@ final class Wallpaper {
               : [0.08, 0.07, 0.064, 0.059, 0.062, 0.075, 0.065])
             : gentle
               ? (day
-                ? [0.075, 0.05, 0.055, 0.095, 0.151, 0.175, 0.166]
-                : [0.11, 0.078, 0.092, 0.143, 0.205, 0.215, 0.21])
+                ? [0.056, 0.044, 0.050, 0.068, 0.098, 0.122, 0.106]
+                : [0.085, 0.060, 0.074, 0.108, 0.128, 0.144, 0.135])
               : day
-                ? [0.095, 0.072, 0.097, 0.114, 0.245, 0.30, 0.282]
-                : [0.11, 0.078, 0.092, 0.143, 0.20, 0.214, 0.20]
+                ? [0.055, 0.043, 0.061, 0.083, 0.114, 0.128, 0.122]
+                : [0.085, 0.060, 0.074, 0.108, 0.137, 0.156, 0.147]
         density.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
       }
     }
