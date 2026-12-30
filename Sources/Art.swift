@@ -59,6 +59,16 @@ final class Wallpaper {
   var style = WallpaperStyle.reading {
     didSet { if style != oldValue { repaint() } }
   }
+  // Scale the original pigment and wash stops, never the navigation fade
+  // or the mask. Always use the original stops so resetting is lossless.
+  var opacityPercent = 100 {
+    didSet { if oldValue != opacityPercent { repaint() } }
+  }
+  private var appliedOpacity = 100
+  private func adjusted(_ alpha: CGFloat) -> CGFloat {
+    if opacityPercent == 100 { return alpha }
+    return min(1, max(0, alpha * CGFloat(opacityPercent) / 100))
+  }
   private var appliedWebWallpaper = false
   private func allowed(_ mode: Pane, _ split: WebSplit?) -> Bool {
     mode != .webpage || webWallpaper || (style == .illustration && split != nil)
@@ -152,7 +162,7 @@ final class Wallpaper {
       // One quiet, stationary image across the entire window. No color wash.
       let peak: CGFloat = style == .reading ? 0.055 : 0.105
       density.colors = [0.70, 0.54, 0.60, 0.76, 1.0, 0.78].map {
-        NSColor.black.withAlphaComponent(peak * $0).cgColor
+        NSColor.black.withAlphaComponent(adjusted(peak * $0)).cgColor
       }
       density.locations = [0, 0.28, 0.5, 0.68, 0.9, 1]
       return
@@ -167,7 +177,7 @@ final class Wallpaper {
         let soft: CGFloat = clip == "Day" ? 0.088 : 0.095
         let levels: [CGFloat] = [soft, soft, 0.068, 0.070, peak * 0.8, peak, 0]
         let stops: [CGFloat] = [0, 0.12, 0.43, 0.63, 0.79, 0.91, 1]
-        density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
+        density.colors = levels.map { NSColor.black.withAlphaComponent(adjusted($0)).cgColor }
         density.locations = stops.enumerated().map { index, stop in
           NSNumber(value: Double(index == 0 ? 0 : (split.inset + stop * chat) / b.width))
         }
@@ -185,7 +195,7 @@ final class Wallpaper {
           clip == "Day"
           ? [0.067, 0.055, 0.092, 0.122, 0.155, peak, peak + 0.03]
           : [0.10, 0.075, 0.095, 0.155, 0.19, peak, peak + 0.025]
-        density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
+        density.colors = levels.map { NSColor.black.withAlphaComponent(adjusted($0)).cgColor }
         density.locations = [0, 0.12, 0.26, max(0.4,edge-0.15),edge,edge+blend,1]
           .map { NSNumber(value: Double($0)) }
         return
@@ -198,7 +208,7 @@ final class Wallpaper {
         clip == "Day"
         ? [0.066, 0.052, 0.095, 0.125, 0.155, edgeAlpha, edgeAlpha + 0.04]
         : [0.11, 0.078, 0.10, 0.165, 0.21, edgeAlpha, edgeAlpha + 0.03]
-      density.colors = levels.map { NSColor.black.withAlphaComponent($0).cgColor }
+      density.colors = levels.map { NSColor.black.withAlphaComponent(adjusted($0)).cgColor }
       density.locations = [0, 0.26, 0.46, max(0.47, edge - 0.10), edge, edge + blend, 1]
         .map { NSNumber(value: Double($0)) }
     }
@@ -449,7 +459,8 @@ final class Wallpaper {
     let gentle = mode == .start
     let through = mode == .webpage && webWallpaper
     if visible && panel.frame == w.rect && last == w.number && clip == name && modeShown == mode
-      && appliedStyle == style && appliedWebWallpaper == through && (through || split == webSplit)
+      && appliedStyle == style && appliedOpacity == opacityPercent
+      && appliedWebWallpaper == through && (through || split == webSplit)
     {
       // Preserve the last split for toggling back without re-laying out the full canvas.
       webSplit = split
@@ -460,7 +471,8 @@ final class Wallpaper {
     defer { CATransaction.commit() }
     webSplit = split
     let changed =
-      clip != name || modeShown != mode || appliedStyle != style || appliedWebWallpaper != through
+      clip != name || modeShown != mode || appliedStyle != style
+      || appliedOpacity != opacityPercent || appliedWebWallpaper != through
     if changed {
       let day = name == "Day"
       let vivid = illustrated(mode)
@@ -469,6 +481,7 @@ final class Wallpaper {
       clip = name
       modeShown = mode
       appliedStyle = style
+      appliedOpacity = opacityPercent
       appliedWebWallpaper = through
       if vivid && gentle {
         // Leave the lower edge of new tabs clear for the composer.
@@ -501,7 +514,7 @@ final class Wallpaper {
           : day
             ? (gentle ? [0.061, 0.038, 0.014, 0.021, 0.026] : [0.104, 0.068, 0.035, 0.044, 0.051])
             : [0.097, 0.064, 0.024, 0.036, 0.052]
-      wash.colors = tints.map { hue.withAlphaComponent($0).cgColor }
+      wash.colors = tints.map { hue.withAlphaComponent(adjusted($0)).cgColor }
       if !vivid {
         // Keep the reading preset quieter even where the illustrated
         // gradient moves outward to protect a narrow column.
@@ -521,7 +534,7 @@ final class Wallpaper {
               : day
                 ? [0.055, 0.043, 0.061, 0.083, 0.114, 0.128, 0.122]
                 : [0.085, 0.060, 0.074, 0.108, 0.137, 0.156, 0.147]
-        density.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
+        density.colors = alphas.map { NSColor.black.withAlphaComponent(adjusted($0)).cgColor }
       }
     }
     updateFrame(w)

@@ -116,6 +116,14 @@ def main():
             preference = base / "appearance-style"
             rich = preference.is_file() and preference.read_bytes().strip() == b"illustration"
             print("聊天壁纸", "插画版" if rich else "阅读版")
+            for mode, label in (("reading", "阅读版"), ("illustration", "插画版")):
+                try:
+                    strength = int((base / ("opacity-" + mode)).read_text().strip())
+                except (OSError, ValueError):
+                    strength = 100
+                if not 0 <= strength <= 150:
+                    strength = 100
+                print(label + "壁纸浓度", f"{strength / 100:.2f}×")
             web = base / "web-wallpaper"
             print("网页与子智能体透出壁纸", "开启" if web.is_file() and web.read_bytes() == b"on\n" else "关闭")
         return
@@ -161,7 +169,7 @@ def main():
         started = True
         log = base / "events.log"
         for _ in range(80):
-            if log.exists() and "ready v6.6.12" in log.read_text() and loaded():
+            if log.exists() and "ready v6.6.12-opacity" in log.read_text() and loaded():
                 print("已安装。完全退出 Codex 后，从原图标打开。点菜单栏波浪图标可切换阅读版和插画版。")
                 return
             time.sleep(0.2)

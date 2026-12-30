@@ -23,4 +23,6 @@ fi
 if [[ "${1:-}" == "--test" ]]; then
     xcrun swiftc -O -D FIXTURE -D PREVIEW "${core[@]}" Tests/WebMenu/main.swift -o .build/WebMenu
     .build/WebMenu | tee .build/WebMenu.log
+    xcrun swiftc -O -D FIXTURE -D PREVIEW "${core[@]}" Tests/Opacity/main.swift -o .build/Opacity
+    .build/Opacity | tee .build/Opacity.log
 fi

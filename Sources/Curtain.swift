@@ -848,11 +848,17 @@ final class Tracker {
     func applicationDidFinishLaunching(_ notification: Notification) {
       wallpaper.webWallpaper = styles.webWallpaper
       wallpaper.style = styles.selection
+      wallpaper.opacityPercent = styles.opacityPercent
+      styles.onOpacity = { [weak self] value in
+        self?.wallpaper.opacityPercent = value
+        CATransaction.flush()
+      }
       styles.onOpen = { [weak self] in self?.syncMenuLayout() }
       styles.onChange = { [weak self] style in
         guard let self = self else { return }
         self.wallpaper.webWallpaper = self.styles.webWallpaper
         self.wallpaper.style = style
+        self.wallpaper.opacityPercent = self.styles.opacityPercent
         self.syncMenuLayout()
         guard let a = self.current else { return }
         if a.isActive {
@@ -913,7 +919,7 @@ final class Tracker {
         if !a.isActive && !a.isHidden { schedule() } else { reactivate(a) }
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.12 existing=\(tracker.seen.count)")
+      note("ready v6.6.12-opacity existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
