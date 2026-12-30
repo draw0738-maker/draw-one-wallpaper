@@ -72,6 +72,19 @@ final class Wallpaper {
     if miniActive { syncMiniMask() }
     paint(Target(number: id, rect: panel.frame), clip, mode, split)
   }
+  // A menu can take focus before the next foreground refresh. Reconcile a
+  // newly discovered web surface in place, without raising a parked panel.
+  func protectWeb(_ name: String, split: WebSplit?) {
+    guard visible, !miniActive, let id = last else { return }
+    let host = Target(number: id, rect: panel.frame)
+    var safe = split
+    if modeShown == .webpage, let current = webSplit, let next = split,
+      current.width(in: host.rect.width) < next.width(in: host.rect.width) {
+      safe = current
+    }
+    guard allowed(.webpage, safe) else { return hide() }
+    paint(host, name, .webpage, safe)
+  }
   private var webSplit: WebSplit?
   private var appliedStyle: WallpaperStyle?
   // Only the current palette is retained. Reuse the source for the richer

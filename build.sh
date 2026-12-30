@@ -20,3 +20,7 @@ if [[ "${1:-}" == "--preview" ]]; then
     xcrun swiftc -O -D FIXTURE -D PREVIEW "${core[@]}" Tests/Preview/main.swift -o .build/Preview
     .build/Preview
 fi
+if [[ "${1:-}" == "--test" ]]; then
+    xcrun swiftc -O -D FIXTURE -D PREVIEW "${core[@]}" Tests/WebMenu/main.swift -o .build/WebMenu
+    .build/WebMenu | tee .build/WebMenu.log
+fi

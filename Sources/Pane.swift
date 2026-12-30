@@ -456,23 +456,27 @@ struct PaneGuard {
 // thread ID, or document is returned to the helper or written to logs.
 final class PaneReader {
   static let query = """
-    WITH current AS (
-      SELECT 'thread-tab-routes-v1:' || substr(json_extract(value,'$.route'),8) AS k
-      FROM settings
+    WITH route AS (
+      SELECT substr(json_extract(value,'$.route'),8) AS path FROM settings
       WHERE scope='electron-owner-atoms:signed-out' AND key='desktop-last-route-v1'
-      AND json_extract(value,'$.route') LIKE '/local/%'
-    )
-    , active AS (
-      SELECT s.value AS layout, json_extract(r.value,'$.kind')='subagents' AS agents,
+        AND json_extract(value,'$.route') LIKE '/local/%'
+    ), current AS (
+      SELECT 'thread-tab-routes-v1:' || rtrim(substr(path,1,
+        min(instr(path || '?','?'),instr(path || '#','#'))-1),'/') AS k FROM route
+    ), opened AS (
+      SELECT value AS layout FROM settings
+      WHERE scope='atom' AND key=(SELECT k FROM current)
+        AND json_extract(value,'$.topology.right.open')=1
+        AND json_extract(value,'$.topology.tabsHidden') IS NOT 1
+    ), active AS (
+      SELECT a.layout, json_extract(r.value,'$.kind')='subagents' AS agents,
+        json_extract(r.value,'$.kind') IN ('browser','subagents') AS resolved,
         CASE json_extract(r.value,'$.kind')
              WHEN 'browser' THEN 1 WHEN 'subagents' THEN 1 WHEN 'workspace-new-tab' THEN 2
              WHEN 'text-file-editor' THEN 3 WHEN 'workspace-file' THEN 3
-             WHEN 'review' THEN 3 WHEN 'artifact' THEN 3 ELSE 0 END AS mode
-      FROM settings AS s, json_each(s.value,'$.routes') AS r
-      WHERE s.scope='atom' AND s.key=(SELECT k FROM current)
-        AND json_extract(s.value,'$.topology.right.open')=1
-        AND json_extract(s.value,'$.topology.tabsHidden') IS NOT 1
-        AND json_extract(r.value,'$.tabId')=json_extract(s.value,'$.topology.right.activeTabId')
+             WHEN 'review' THEN 3 WHEN 'artifact' THEN 3 ELSE 1 END AS mode
+      FROM opened AS a LEFT JOIN json_each(a.layout,'$.routes') AS r
+        ON json_extract(r.value,'$.tabId')=json_extract(a.layout,'$.topology.right.activeTabId')
       LIMIT 1
     )
     SELECT coalesce((SELECT mode FROM active),0),
@@ -480,7 +484,7 @@ final class PaneReader {
         CASE WHEN json_type(p.value) IN ('integer','real') THEN json_extract(p.value,'$') END
        END FROM active a JOIN settings p
        ON p.scope='electron-owner-atoms:signed-out' AND p.key='app-shell:right-panel-width:v3'
-       WHERE a.mode=1 AND json_extract(a.layout,'$.topology.layoutMode')='split'
+       WHERE a.mode=1 AND a.resolved=1 AND json_extract(a.layout,'$.topology.layoutMode')='split'
          AND json_extract(a.layout,'$.topology.rightPanelFullWidth')=0
          AND coalesce(json_extract(a.layout,'$.topology.selectedSurface'),'chat')='chat'
          AND coalesce(json_extract(a.layout,'$.topology.sidePanelSelectedSurface'),'content')='content'),
@@ -489,10 +493,11 @@ final class PaneReader {
        END FROM settings WHERE scope='electron-owner-atoms:signed-out' AND key='sidebar-width'),
       coalesce((SELECT agents FROM active),0),
       coalesce((SELECT json_extract(value,'$.topology.right.open')=0
-          FROM settings WHERE scope='atom' AND key=(SELECT k FROM current)),0)
+          FROM settings WHERE scope='atom' AND key=(SELECT k FROM current)),0),
+      coalesce((SELECT resolved IS NOT 1 AND mode=1 FROM active),0)
 
     """
-  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat, measured: Bool, agents: Bool, closed: Bool)? {
+  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat, measured: Bool, agents: Bool, closed: Bool, pending: Bool)? {
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else {
       return nil
@@ -506,12 +511,30 @@ final class PaneReader {
     // A default menu width is not evidence for moving the web mask.
     let agents = sqlite3_column_int(stmt, 3) != 0
     let closed = sqlite3_column_int(stmt, 4) != 0
-    guard (180...620).contains(width) else { return (mode, ratio, 280, false, agents, closed) }
+    let pending = sqlite3_column_int(stmt, 5) != 0
+    guard (180...620).contains(width) else { return (mode, ratio, 280, false, agents, closed, pending) }
     ratio?.useSavedSidebar(CGFloat(width))
-    return (mode, ratio, CGFloat(width), true, agents, closed)
+    return (mode, ratio, CGFloat(width), true, agents, closed, pending)
   }
   let file: URL
-  private var stamp: [Date?]?
+  // URL.resourceValues may cache a previous result across reads of the same
+  // URL. Read both database and WAL attributes afresh without following links.
+  private struct Revision: Equatable {
+    let inode: ino_t
+    let seconds: Int
+    let nanos: Int
+    init?(_ path: String) {
+      var info = stat()
+      guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+      inode = info.st_ino
+      seconds = info.st_mtimespec.tv_sec
+      nanos = info.st_mtimespec.tv_nsec
+    }
+  }
+  private var stamp: [Revision?]?
+  private var checkedAt = -Double.infinity
+  private var missingSince: Double?
+  private(set) var awaitingLayout = false
   private(set) var split: WebSplit?
   private(set) var sidebar: CGFloat = 280
   private(set) var agents = false
@@ -523,24 +546,24 @@ final class PaneReader {
   ) {
     self.file = file
   }
-  func current() -> Pane {
-    guard
-      let attrs = try? file.resourceValues(forKeys: [
-        .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey,
-      ]),
-      attrs.isRegularFile == true, attrs.isSymbolicLink != true,
-      let date = attrs.contentModificationDate
-    else {
-      split = nil
-      confirmedClosed = false
+  // A missed update must not leave a chat-strength overlay on a browser.
+  // Always revalidate on menu actions, even if the file stamp is unchanged.
+  func current(force: Bool = false, now: Double = uptimeNow()) -> Pane {
+    func unavailable() -> Pane {
       stamp = nil
-      return last
+      confirmedClosed = false
+      split = nil
+      agents = false
+      awaitingLayout = true
+      return .webpage
     }
-    let wal = URL(fileURLWithPath: file.path + "-wal")
-    let dates = [
-      date, try? wal.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-    ]
-    guard dates != stamp else { return last }
+    guard let dbRevision = Revision(file.path) else {
+      // Clients without a local layout store still support a plain chat.
+      if checkedAt == -Double.infinity { return .standard }
+      return unavailable()
+    }
+    let dates = [dbRevision, Revision(file.path + "-wal")]
+    if !force && dates == stamp && now - checkedAt < 0.50 { return last }
     confirmedClosed = false
     split = nil
     var ptr: OpaquePointer?
@@ -549,9 +572,18 @@ final class PaneReader {
       sqlite3_open_v2(file.path, &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
         == SQLITE_OK,
       let db = ptr, sqlite3_db_readonly(db, "main") == 1
-    else { return last }
+    else { return unavailable() }
     sqlite3_busy_timeout(db, 2)
-    guard let updated = Self.read(db) else { return last }
+    guard let updated = Self.read(db) else { return unavailable() }
+    // New routes can arrive before their pane records. Never carry an old
+    // split into a different thread, or indefinitely suppress a real chat.
+    if last == .webpage && updated.mode == .standard && !updated.closed {
+      if missingSince == nil { missingSince = now }
+      if let start = missingSince, now - start < 0.45 { return unavailable() }
+    }
+    missingSince = nil
+    checkedAt = now
+    awaitingLayout = updated.pending
     last = updated.mode
     agents = updated.agents
     confirmedClosed = updated.closed

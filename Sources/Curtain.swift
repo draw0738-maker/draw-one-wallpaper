@@ -649,7 +649,7 @@ final class Tracker {
         lastFrame = host.rect
         background = true
         styles.showContext(mode, canSplit:(pane.split?.width(in:host.rect.width) ?? 0) > 0,
-                           agents:pane.agents)
+                           agents:pane.agents, pending:pane.awaitingLayout)
         note("background wallpaper seated")
       }
     }
@@ -660,6 +660,11 @@ final class Tracker {
       let rows = Target.onScreen()
       guard let w = Target.find(a.processIdentifier, id, rows, height: h) else {
         return stopPaper()
+      }
+      if !wallpaper.miniActive && pane.current() == .webpage {
+        wallpaper.protectWeb(palette, split: pane.split)
+        styles.showContext(.webpage, canSplit: (pane.split?.width(in: w.rect.width) ?? 0) > 0,
+                           agents: pane.agents, pending: pane.awaitingLayout)
       }
       guard wallpaper.parkChecked(w, rows: rows, height: h) else { return stopPaper() }
       background = true
@@ -676,7 +681,7 @@ final class Tracker {
             // Use the light layer while the panel opens instead of blanking
             // the window and fading it in again after the settings write.
             wallpaper.show(target, palette, .webpage, split: pane.split)
-            styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents)
+            styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents, pending: pane.awaitingLayout)
             return
           }
           if wallpaper.holdWeb(target) { return }
@@ -685,7 +690,7 @@ final class Tracker {
         // There is no divider to wait for on an already tinted web surface.
         if wallpaper.webWallpaper && wallpaper.last == target.number && wallpaper.modeShown == .webpage {
           wallpaper.show(target, palette, .webpage, split: pane.split)
-          styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents)
+          styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents, pending: pane.awaitingLayout)
           return
         }
         if wallpaper.miniActive && layout.leavingPreview(now: now) {
@@ -702,7 +707,7 @@ final class Tracker {
         return
       }
       styles.showContext(mode, canSplit: (result.split?.width(in: target.rect.width) ?? 0) > 0,
-                         agents: pane.agents)
+                         agents: pane.agents, pending: pane.awaitingLayout)
       let clip = mask.render(result.split, size: target.rect.size, now: now,
         enabled: mode == .webpage && !wallpaper.webWallpaper && wallpaper.style == .illustration,
         dragging: layout.dragging)
@@ -830,13 +835,25 @@ final class Tracker {
         if ws.frontmostApplication?.processIdentifier == a.processIdentifier { reactivate(a) }
       }
     }
+    // Preserve preview ownership and the current stacking level while the
+    // macOS menu is tracking the pointer outside the client.
+    func syncMenuLayout() {
+      guard let a = current, !a.isTerminated, !a.isHidden, !skin,
+        tracker.intro == nil, !wallpaper.miniActive else { return }
+      let mode = styles.syncLayout(pane, paper: wallpaper, palette: palette,
+                                   width: lastFrame?.width ?? 0)
+      webActive = mode == .webpage
+      if webActive && activeTarget != nil { activeMode = .webpage }
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
       wallpaper.webWallpaper = styles.webWallpaper
       wallpaper.style = styles.selection
+      styles.onOpen = { [weak self] in self?.syncMenuLayout() }
       styles.onChange = { [weak self] style in
         guard let self = self else { return }
         self.wallpaper.webWallpaper = self.styles.webWallpaper
         self.wallpaper.style = style
+        self.syncMenuLayout()
         guard let a = self.current else { return }
         if a.isActive {
           self.track(a)
@@ -896,7 +913,7 @@ final class Tracker {
         if !a.isActive && !a.isHidden { schedule() } else { reactivate(a) }
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.11-r4c existing=\(tracker.seen.count)")
+      note("ready v6.6.12 existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

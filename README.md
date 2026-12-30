@@ -1,5 +1,7 @@
 # Draw · 一张壁纸
 
+**[v6.6.12 分栏修复测试包](https://github.com/draw0738-maker/draw-one-wallpaper/archive/refs/heads/fix/web-original-v6.6.12.zip)**　打开波浪菜单或切换透出时，助手会重新确认右栏。修复部分网页被当成聊天、取消勾选后插画仍盖住网页的问题。下方的正式版下载仍为 v6.6.11。[查看测试范围](docs/TECHNICAL.md#复测)
+
 > **[v6.6.11 正式版](https://github.com/draw0738-maker/draw-one-wallpaper/releases/tag/v6.6.11) · 星鲸开场**　从原图标打开 Codex，小鲸鱼带着星光游过线稿。约 11 秒后转为静态壁纸，点击可跳过。支持日夜切换、两种壁纸浓度、浏览器小窗与子智能体面板。
 >
 > **[下载 macOS 助手源码包](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.11/Codex-Whale-Ink-v6.6.11.zip)**　·　[只下载日夜壁纸和动画](https://github.com/draw0738-maker/draw-one-wallpaper/releases/download/v6.6.11/Draw-One-Wallpaper-Whale-Ink.zip)　·　[安装与升级](docs/INSTALL.md)

@@ -14,7 +14,7 @@ enum WallpaperStyle: String, CaseIterable {
   }
 }
 
-final class StyleMenu: NSObject {
+final class StyleMenu: NSObject, NSMenuDelegate {
   let menu = NSMenu(title: "Whale Ink")
   private let footnote = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   private var status: NSStatusItem?
@@ -25,6 +25,8 @@ final class StyleMenu: NSObject {
   private(set) var webWallpaper: Bool
   private(set) var selection: WallpaperStyle
   var onChange: ((WallpaperStyle) -> Void)?
+  var onOpen: (() -> Void)?
+  func menuWillOpen(_ menu: NSMenu) { onOpen?() }
 
   init(directory: URL) {
     file = directory.appendingPathComponent("appearance-style")
@@ -32,6 +34,7 @@ final class StyleMenu: NSObject {
     webFile = directory.appendingPathComponent("web-wallpaper")
     webWallpaper = (try? Data(contentsOf: webFile)) == Data("on\n".utf8)
     super.init()
+    menu.delegate = self
     menu.autoenablesItems = false
     for style in WallpaperStyle.allCases {
       let item = menu.addItem(
@@ -54,8 +57,10 @@ final class StyleMenu: NSObject {
   private var canSplit = false
   private var mini = false
   private var agents = false
-  func showContext(_ mode: Pane, canSplit: Bool = false, mini: Bool = false, agents: Bool = false) {
-    guard context != mode || self.canSplit != canSplit || self.mini != mini || self.agents != agents else { return }
+  private var pending = false
+  func showContext(_ mode: Pane, canSplit: Bool = false, mini: Bool = false, agents: Bool = false, pending: Bool = false) {
+    guard context != mode || self.canSplit != canSplit || self.mini != mini || self.agents != agents || self.pending != pending else { return }
+    self.pending = pending
     self.mini = mini
     self.agents = agents
     context = mode
@@ -65,6 +70,10 @@ final class StyleMenu: NSObject {
   private func updateFootnote() {
     if mini {
       footnote.title = webWallpaper ? "浏览器小窗 · 整窗淡壁纸" : "浏览器小窗 · 小窗保持原色"
+      return
+    }
+    if pending {
+      footnote.title = webWallpaper ? "确认分栏中 · 整窗淡壁纸" : "确认分栏中 · 网页保持原色"
       return
     }
     switch context {
@@ -80,6 +89,14 @@ final class StyleMenu: NSObject {
     case .start: footnote.title = "新标签页 · 壁纸已开启"
     case .standard: footnote.title = "聊天 · 壁纸已开启"
     }
+  }
+  @discardableResult
+  func syncLayout(_ reader: PaneReader, paper: Wallpaper, palette: String, width: CGFloat) -> Pane {
+    let mode = reader.current(force: true)
+    if mode == .webpage { paper.protectWeb(palette, split: reader.split) }
+    showContext(mode, canSplit: (reader.split?.width(in: width) ?? 0) > 0,
+                agents: reader.agents, pending: reader.awaitingLayout)
+    return mode
   }
   func display(_ enabled: Bool) {
     if enabled && status == nil {
