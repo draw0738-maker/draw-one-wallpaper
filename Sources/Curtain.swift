@@ -649,7 +649,7 @@ final class Tracker {
         lastFrame = host.rect
         background = true
         styles.showContext(mode, canSplit:(pane.split?.width(in:host.rect.width) ?? 0) > 0,
-                           agents:pane.agents, pending:pane.awaitingLayout)
+                           agents:pane.agents, pending:pane.awaitingLayout, placeholder:pane.placeholder)
         note("background wallpaper seated")
       }
     }
@@ -664,7 +664,7 @@ final class Tracker {
       if !wallpaper.miniActive && pane.current() == .webpage {
         wallpaper.protectWeb(palette, split: pane.split)
         styles.showContext(.webpage, canSplit: (pane.split?.width(in: w.rect.width) ?? 0) > 0,
-                           agents: pane.agents, pending: pane.awaitingLayout)
+                           agents: pane.agents, pending: pane.awaitingLayout, placeholder: pane.placeholder)
       }
       guard wallpaper.parkChecked(w, rows: rows, height: h) else { return stopPaper() }
       background = true
@@ -681,7 +681,7 @@ final class Tracker {
             // Use the light layer while the panel opens instead of blanking
             // the window and fading it in again after the settings write.
             wallpaper.show(target, palette, .webpage, split: pane.split)
-            styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents, pending: pane.awaitingLayout)
+            styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents, pending: pane.awaitingLayout, placeholder: pane.placeholder)
             return
           }
           if wallpaper.holdWeb(target) { return }
@@ -690,7 +690,7 @@ final class Tracker {
         // There is no divider to wait for on an already tinted web surface.
         if wallpaper.webWallpaper && wallpaper.last == target.number && wallpaper.modeShown == .webpage {
           wallpaper.show(target, palette, .webpage, split: pane.split)
-          styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents, pending: pane.awaitingLayout)
+          styles.showContext(.webpage, canSplit: (pane.split?.width(in: target.rect.width) ?? 0) > 0, agents: pane.agents, pending: pane.awaitingLayout, placeholder: pane.placeholder)
           return
         }
         if wallpaper.miniActive && layout.leavingPreview(now: now) {
@@ -707,7 +707,7 @@ final class Tracker {
         return
       }
       styles.showContext(mode, canSplit: (result.split?.width(in: target.rect.width) ?? 0) > 0,
-                         agents: pane.agents, pending: pane.awaitingLayout)
+                         agents: pane.agents, pending: pane.awaitingLayout, placeholder: pane.placeholder)
       let clip = mask.render(result.split, size: target.rect.size, now: now,
         enabled: mode == .webpage && !wallpaper.webWallpaper && wallpaper.style == .illustration,
         dragging: layout.dragging)
@@ -919,7 +919,7 @@ final class Tracker {
         if !a.isActive && !a.isHidden { schedule() } else { reactivate(a) }
       }
       styles.display(current != nil && !skin)
-      note("ready v6.6.12-web existing=\(tracker.seen.count)")
+      note("ready v6.6.12-tabs existing=\(tracker.seen.count)")
     }
     @objc func launch(_ n: Notification) {
       guard let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

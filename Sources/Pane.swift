@@ -468,16 +468,20 @@ final class PaneReader {
       WHERE scope='atom' AND key=(SELECT k FROM current)
         AND json_extract(value,'$.topology.right.open')=1
         AND json_extract(value,'$.topology.tabsHidden') IS NOT 1
+    ), selected AS (
+      SELECT a.layout, (
+        SELECT CASE WHEN count(*)=1 THEN max(json_extract(r.value,'$.kind')) END
+        FROM json_each(a.layout,'$.routes') AS r
+        WHERE json_extract(r.value,'$.tabId')=json_extract(a.layout,'$.topology.right.activeTabId')
+      ) AS kind FROM opened a
     ), active AS (
-      SELECT a.layout, json_extract(r.value,'$.kind')='subagents' AS agents,
-        json_extract(r.value,'$.kind') IN ('browser','subagents') AS resolved,
-        CASE json_extract(r.value,'$.kind')
-             WHEN 'browser' THEN 1 WHEN 'subagents' THEN 1 WHEN 'workspace-new-tab' THEN 2
-             WHEN 'text-file-editor' THEN 3 WHEN 'workspace-file' THEN 3
-             WHEN 'review' THEN 3 WHEN 'artifact' THEN 3 ELSE 1 END AS mode
-      FROM opened AS a LEFT JOIN json_each(a.layout,'$.routes') AS r
-        ON json_extract(r.value,'$.tabId')=json_extract(a.layout,'$.topology.right.activeTabId')
-      LIMIT 1
+      -- A loaded browser can still be recorded as workspace-new-tab. Its
+      -- split is usable, but its contents cannot be assumed to be blank.
+      SELECT layout, kind='subagents' AS agents, kind='workspace-new-tab' AS placeholder,
+        kind IN ('browser','subagents','workspace-new-tab') AS resolved,
+        CASE WHEN kind IN ('text-file-editor','workspace-file','review','artifact')
+             THEN 3 ELSE 1 END AS mode
+      FROM selected
     )
     SELECT coalesce((SELECT mode FROM active),0),
       (SELECT CASE WHEN json_valid(p.value) THEN
@@ -494,10 +498,11 @@ final class PaneReader {
       coalesce((SELECT agents FROM active),0),
       coalesce((SELECT json_extract(value,'$.topology.right.open')=0
           FROM settings WHERE scope='atom' AND key=(SELECT k FROM current)),0),
-      coalesce((SELECT resolved IS NOT 1 AND mode=1 FROM active),0)
+      coalesce((SELECT resolved IS NOT 1 AND mode=1 FROM active),0),
+      coalesce((SELECT placeholder FROM active),0)
 
     """
-  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat, measured: Bool, agents: Bool, closed: Bool, pending: Bool)? {
+  static func read(_ db: OpaquePointer) -> (mode: Pane, split: WebSplit?, sidebar: CGFloat, measured: Bool, agents: Bool, closed: Bool, pending: Bool, placeholder: Bool)? {
     var stmt: OpaquePointer?
     guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else {
       return nil
@@ -512,9 +517,10 @@ final class PaneReader {
     let agents = sqlite3_column_int(stmt, 3) != 0
     let closed = sqlite3_column_int(stmt, 4) != 0
     let pending = sqlite3_column_int(stmt, 5) != 0
-    guard (180...620).contains(width) else { return (mode, ratio, 280, false, agents, closed, pending) }
+    let placeholder = sqlite3_column_int(stmt, 6) != 0
+    guard (180...620).contains(width) else { return (mode, ratio, 280, false, agents, closed, pending, placeholder) }
     ratio?.useSavedSidebar(CGFloat(width))
-    return (mode, ratio, CGFloat(width), true, agents, closed, pending)
+    return (mode, ratio, CGFloat(width), true, agents, closed, pending, placeholder)
   }
   let file: URL
   // URL.resourceValues may cache a previous result across reads of the same
@@ -538,6 +544,7 @@ final class PaneReader {
   private(set) var split: WebSplit?
   private(set) var sidebar: CGFloat = 280
   private(set) var agents = false
+  private(set) var placeholder = false
   private(set) var confirmedClosed = false
   private var last = Pane.standard
   init(
@@ -554,6 +561,7 @@ final class PaneReader {
       confirmedClosed = false
       split = nil
       agents = false
+      placeholder = false
       awaitingLayout = true
       return .webpage
     }
@@ -586,6 +594,7 @@ final class PaneReader {
     awaitingLayout = updated.pending
     last = updated.mode
     agents = updated.agents
+    placeholder = updated.placeholder
     confirmedClosed = updated.closed
     split = updated.split
     // Keep the last valid width for navigation only. A split without

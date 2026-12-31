@@ -19,6 +19,9 @@ func run() throws {
     menu.menu.performActionForItem(at:choice)
     let file = dir.appendingPathComponent("opacity-" + menu.selection.rawValue)
     for forward in [true,false] {
+      let oldOpacity = menu.opacityPercent
+      menu.menu.performActionForItem(at:3)
+      require(menu.webWallpaper == forward && menu.opacityPercent == oldOpacity, "toggle must preserve slider")
       let previous = try? Data(contentsOf:file)
       let expected = forward ? 200 : 0
       var samples = [Int]()
@@ -58,6 +61,8 @@ func run() throws {
       stop.invalidate()
       menu.onOpacity = nil
       print(menu.selection.rawValue,"drag",samples)
+      require(menu.webWallpaper == forward && StyleMenu(directory:dir).webWallpaper == forward,
+              "drag must preserve web preference")
       require(!premature && Set(samples).count == 6, "track all changes, save once on release")
       require(zip(samples,samples.dropFirst()).allSatisfy { forward ? $0 < $1 : $0 > $1 }, "direction")
       require(samples.last == expected && menu.opacityPercent == expected
@@ -67,7 +72,7 @@ func run() throws {
     menu.menu.performActionForItem(at:6)
     require(StyleMenu(directory:dir).opacityPercent == 100, "reset")
   }
-  print("PASS 4 native menu drags, 24 values, release position, persisted values and resets")
+  print("PASS 4 native menu drags, 24 values, release position, persisted values and resets, independent web toggle")
 }
 DispatchQueue.main.async {
   do { try run(); exit(0) } catch { print("FAIL temporary test setup",error); exit(1) }

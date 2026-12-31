@@ -182,7 +182,7 @@ final class StyleMenu: NSObject, NSMenuDelegate {
     }
     menu.addItem(.separator())
     webItem.target = self
-    webItem.toolTip = "勾选后整窗显示淡壁纸，取消后网页与子智能体面板保持原色"
+    webItem.toolTip = "勾选后整窗显示淡壁纸，取消后网页与子智能体面板保持原色。右侧新标签页也跟随此开关。"
     menu.addItem(webItem)
     menu.addItem(.separator())
     addOpacityControls()
@@ -196,9 +196,13 @@ final class StyleMenu: NSObject, NSMenuDelegate {
   private var mini = false
   private var agents = false
   private var pending = false
-  func showContext(_ mode: Pane, canSplit: Bool = false, mini: Bool = false, agents: Bool = false, pending: Bool = false) {
-    guard context != mode || self.canSplit != canSplit || self.mini != mini || self.agents != agents || self.pending != pending else { return }
+  private var placeholder = false
+  func showContext(_ mode: Pane, canSplit: Bool = false, mini: Bool = false, agents: Bool = false,
+                   pending: Bool = false, placeholder: Bool = false) {
+    guard context != mode || self.canSplit != canSplit || self.mini != mini || self.agents != agents
+      || self.pending != pending || self.placeholder != placeholder else { return }
     self.pending = pending
+    self.placeholder = placeholder
     self.mini = mini
     self.agents = agents
     context = mode
@@ -221,7 +225,7 @@ final class StyleMenu: NSObject, NSMenuDelegate {
     }
     switch context {
     case .webpage:
-      let label = agents ? "子智能体" : "网页"
+      let label = agents ? "子智能体" : (placeholder ? "右侧标签" : "网页")
       if webWallpaper {
         footnote.title = label + " · " + webEffect
         return
@@ -238,7 +242,7 @@ final class StyleMenu: NSObject, NSMenuDelegate {
     let mode = reader.current(force: true)
     if mode == .webpage { paper.protectWeb(palette, split: reader.split) }
     showContext(mode, canSplit: (reader.split?.width(in: width) ?? 0) > 0,
-                agents: reader.agents, pending: reader.awaitingLayout)
+                agents: reader.agents, pending: reader.awaitingLayout, placeholder: reader.placeholder)
     return mode
   }
   func display(_ enabled: Bool) {

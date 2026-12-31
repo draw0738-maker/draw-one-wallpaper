@@ -27,7 +27,7 @@ sql("""
     ('electron-owner-atoms:signed-out','desktop-last-route-v1','{"route":"/local/demo"}'),
     ('electron-owner-atoms:signed-out','sidebar-width','240'),
     ('electron-owner-atoms:signed-out','app-shell:right-panel-width:v3','0.70'),
-    ('atom','thread-tab-routes-v1:demo','{"routes":[{"kind":"browser","tabId":"b"},{"kind":"subagents","tabId":"s"},{"kind":"review","tabId":"d"}],"topology":{"layoutMode":"split","rightPanelFullWidth":false,"right":{"open":false,"activeTabId":"b"}}}');
+    ('atom','thread-tab-routes-v1:demo','{"routes":[{"kind":"browser","tabId":"b"},{"kind":"subagents","tabId":"s"},{"kind":"review","tabId":"d"},{"kind":"workspace-file","tabId":"f"},{"kind":"workspace-new-tab","tabId":"n","params":null}],"topology":{"layoutMode":"split","rightPanelFullWidth":false,"right":{"open":false,"activeTabId":"b"}}}');
   """)
 func route(_ path: String) {
   sql("UPDATE settings SET value=json_set(value,'$.route','/local/\(path)') WHERE key='desktop-last-route-v1'")
@@ -37,8 +37,10 @@ func tab(_ tab: String, open: Bool = true) {
 }
 let host = Target(number: 71, rect: CGRect(x: 0, y: 0, width: 1600, height: 900))
 let menu = StyleMenu(directory: root)
+let slider = menu.menu.items[5].view!.subviews.compactMap { $0 as? OpacitySlider }.first!
 let paper = Wallpaper()
 let reader = PaneReader(file: file)
+menu.onOpacity = { paper.opacityPercent = $0 }
 var palette = "Night"
 var opens = 0
 menu.onOpen = {
@@ -83,7 +85,8 @@ func pixels(_ through: Bool, _ style: WallpaperStyle) {
     }
   }
   check(left > 0, "left chat lost")
-  check(through ? right > 0 && right <= (style == .reading ? 15 : 28) : right == 0,
+  let peak = (style == .reading ? 15 : 28) * menu.opacityPercent / 100
+  check(through ? right > 0 && right <= peak : right == 0,
         "right peak \(right) in \(palette) \(style) tint=\(through)")
 }
 var groups = 0
@@ -92,7 +95,7 @@ for journal in ["DELETE","WAL"] {
   for name in ["Day","Night"] {
     palette = name
     for style in WallpaperStyle.allCases {
-      for id in ["b","s"] {
+      for id in ["b","s","n"] {
         for initial in [true,false] {
           route("demo")
           tab(id, open: false)
@@ -107,9 +110,10 @@ for journal in ["DELETE","WAL"] {
             try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: file.path)
           }
           openMenu()
-          let label = id == "s" ? "子智能体" : "网页"
+          let label = id == "s" ? "子智能体" : (id == "n" ? "右侧标签" : "网页")
           check(menu.menu.items.last!.title.contains(label), "wrong label")
-          check(reader.agents == (id == "s"), "wrong surface")
+          check(reader.agents == (id == "s") && reader.placeholder == (id == "n"), "wrong surface")
+          check(!reader.awaitingLayout && reader.split != nil, "confirmed split")
           pixels(initial, style)
           if !paper.visible { paper.show(host, name, .standard) }
           toggle(!initial)
@@ -132,6 +136,59 @@ for journal in ["DELETE","WAL"] {
     }
   }
 }
+// Keep the same active ID while the browser replaces the new-tab route.
+// Changing opacity must not toggle web tint, even during this transition.
+route("demo")
+tab("n")
+func replaceKind(_ kind: String) {
+  sql("UPDATE settings SET value=json_set(value,'$.routes[4].kind','\(kind)') WHERE scope='atom'")
+}
+for name in ["Day", "Night"] {
+  palette = name
+  for style in WallpaperStyle.allCases {
+    menu.menu.performActionForItem(at: style == .reading ? 0 : 1)
+    for enabled in [false, true] {
+      tab("f")
+      check(reader.current(force:true) == .reading, "adjacent file")
+      paper.show(host, name, .reading)
+      tab("n")
+      openMenu()
+      toggle(enabled)
+      for kind in ["workspace-new-tab", "browser", "workspace-new-tab"] {
+        replaceKind(kind)
+        let mode = reader.current(force:true)
+        check(mode == .webpage && reader.split != nil && !reader.awaitingLayout, "tab replacement")
+        paper.show(host, name, mode, split:reader.split)
+        openMenu()
+        let hint = kind == "browser" ? "网页" : "右侧标签"
+        check(menu.menu.items.last!.title.hasPrefix(hint), "stale label")
+        pixels(enabled, style)
+        slider.integerValue = 200
+        check(slider.sendAction(slider.action, to:slider.target), "slider action")
+        check(menu.opacityPercent == 200 && menu.webWallpaper == enabled, "independent slider")
+        pixels(enabled, style)
+        menu.menu.performActionForItem(at: 6)
+        check(menu.opacityPercent == 100 && menu.webWallpaper == enabled, "independent reset")
+        pixels(enabled, style)
+      }
+      // Commit every change so the read-only connection sees it.
+      sql("UPDATE settings SET value=json_set(value,'$.topology.rightPanelFullWidth',1) WHERE scope='atom'")
+      openMenu()
+      check(reader.split == nil && reader.placeholder, "full width placeholder")
+      if enabled { pixels(true, style) } else { check(!paper.visible, "full width must be clear") }
+      sql("UPDATE settings SET value=json_set(value,'$.topology.rightPanelFullWidth',0) WHERE scope='atom'")
+    }
+  }
+}
+sql(#"UPDATE settings SET value=json_insert(value,'$.routes[#]',json('{"kind":"workspace-file","tabId":"n"}')) WHERE scope='atom'"#)
+openMenu()
+check(reader.awaitingLayout && reader.split == nil && !reader.placeholder, "ambiguous active ID")
+toggle(false)
+check(!paper.visible, "ambiguous active ID must be clear")
+sql("UPDATE settings SET value=json_remove(value,'$.routes[5]') WHERE scope='atom'")
+tab("n", open:false)
+check(reader.current(force:true) == .standard && reader.confirmedClosed && !reader.placeholder, "close right tab")
+print("PASS right tab transitions, adjacent file, same ID, slider, reset, full width, duplicate and close")
 route("demo")
 tab("b")
 check(reader.current(force:true,now:1) == .webpage, "initial browser")

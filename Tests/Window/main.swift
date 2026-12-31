@@ -25,14 +25,15 @@ sql(
 )
 for _ in 0..<20 {
   for (tab, want) in [
-    ("w", Pane.webpage), ("s", Pane.start), ("r", Pane.reading), ("f", Pane.reading),
+    ("w", Pane.webpage), ("s", Pane.webpage), ("r", Pane.reading), ("f", Pane.reading),
     ("d", Pane.reading), ("a", Pane.reading), ("c", Pane.webpage),
   ] {
     sql(
       "UPDATE settings SET value=json_set(value,'$.topology.right.activeTabId','\(tab)') WHERE scope='atom'"
     )
     let tabState = PaneReader.read(fixtureDB)
-    require(tabState?.mode == want && tabState?.agents == (tab == "c"), "tab classification")
+    require(tabState?.mode == want && tabState?.agents == (tab == "c")
+      && tabState?.placeholder == (tab == "s") && tabState?.pending == false, "tab classification")
   }
 }
 sql(
@@ -90,7 +91,7 @@ sql("UPDATE settings SET value=json_set(value,'$.topology.right.open',0) WHERE s
 require(PaneReader.read(fixtureDB)?.mode == .standard && PaneReader.read(fixtureDB)?.agents == false,
   "closed subagents")
 sqlite3_close(fixtureDB)
-note("PASS 140 web/start/reading/standard changes and closed browser")
+note("PASS 140 web/right-tab/reading/standard changes and closed browser")
 let tracker = Tracker()
 let screens = [
   CGRect(x: 0, y: 0, width: 2560, height: 1440), CGRect(x: -1920, y: 0, width: 1920, height: 1080),
